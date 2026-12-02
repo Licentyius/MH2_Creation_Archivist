@@ -1,5 +1,5 @@
 """
-MakeHuman 2 3D & Multi-View Mesh Inspector V1.1 (Software 3D + Texture + Body Mannequin Engine in one)
+MakeHuman 2 3D & Multi-View Mesh Inspector V1.4 (Software 3D + Texture + Body Mannequin Engine in one)
 Contributed to MH2 Community from Elvaerwyn_MH2 2026
 """
 import os
@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QApplication, QSlider, QDialog
 )
 
+from uv_preview_dialog import show_uv_preview_bytes
 
 def parse_obj_raw(raw_bytes):
     """Parses raw OBJ vertices (un-normalized world coords), UVs, and faces."""
@@ -83,30 +84,120 @@ def normalize_verts(verts, ref_verts=None):
     return [((x - cx) / scale, (y - cy) / scale, (z - cz) / scale) for (x, y, z) in verts]
 
 
-def parse_obj_bytes(raw_bytes, max_faces=25000):
+def parse_obj_bytes(raw_bytes, max_faces=45000):
     verts, uvs, faces = parse_obj_raw(raw_bytes)
     if not verts:
         return [], [], []
     if len(faces) > max_faces:
-        faces = faces[:max_faces]
+        step = math.ceil(len(faces) / max_faces)
+        faces = faces[::step]
     return normalize_verts(verts), uvs, faces
 
+_REAL_MH2_BASE_CACHE = None
 
-def build_procedural_mannequin(gender="unisex"):
+
+def _find_and_load_real_mh2_base():
+    """Locates MakeHuman 2's base.obj or base.npz (in app folder or MH2 data folder) and caches (verts, faces)."""
+    global _REAL_MH2_BASE_CACHE
+    if _REAL_MH2_BASE_CACHE is not None:
+        return _REAL_MH2_BASE_CACHE
+
+    from mh2_standalone_core import get_app_folder, get_windows_mh2_userdata
+
+    app_dir = get_app_folder()
+    app_parent = os.path.dirname(app_dir)
+    user_data = get_windows_mh2_userdata()
+
+    search_roots = [
+        app_dir,
+        user_data,
+        os.path.dirname(user_data),
+        app_parent,
+        os.path.join(os.path.expanduser("~"), "Documents", "makehuman2"),
+    ]
+    for drive in "CDEFGHIJKLMNOPQRSTUVWXYZ":
+        d_root = f"{drive}:\\"
+        if os.path.exists(d_root):
+            search_roots.extend([
+                os.path.join(d_root, "mh2_suite", "mh2", "makehuman2"),
+                os.path.join(d_root, "makehuman2"),
+                os.path.join(d_root, "MakeHuman2"),
+            ])
+
+    rel_candidates = [
+        "base.obj",
+        "base.npz",
+        os.path.join("data", "3dobjs", "base.obj"),
+        os.path.join("data", "3dobjs", "base.npz"),
+        os.path.join("3dobjs", "base.obj"),
+        os.path.join("3dobjs", "base.npz"),
+        os.path.join("data", "meshes", "hm08", "base.obj"),
+        os.path.join("data", "meshes", "hm08", "base.npz"),
+    ]
+
+    for root in search_roots:
+        if not root or not os.path.isdir(root):
+            continue
+        for rel in rel_candidates:
+            cand = os.path.join(root, rel)
+            if not os.path.isfile(cand):
+                continue
+            try:
+                verts, faces = [], []
+                if cand.lower().endswith(".obj"):
+                    with open(cand, "rb") as f:
+                        verts, _, faces = parse_obj_raw(f.read())
+                elif cand.lower().endswith(".npz"):
+                    import numpy as np
+                    npz = np.load(cand)
+                    v_arr = npz["vertices"] if "vertices" in npz else npz[npz.files[0]]
+                    f_arr = npz["faces"] if "faces" in npz else (npz["f"] if "f" in npz else None)
+                    verts = [(float(x), float(y), float(z)) for x, y, z in v_arr]
+                    if f_arr is not None:
+                        for row in f_arr:
+                            if len(row) == 3:
+                                faces.append(((int(row[0]), int(row[1]), int(row[2])), (-1, -1, -1)))
+                            elif len(row) >= 4:
+                                faces.append(((int(row[0]), int(row[1]), int(row[2])), (-1, -1, -1)))
+                                faces.append(((int(row[0]), int(row[2]), int(row[3])), (-1, -1, -1)))
+
+                if verts and faces:
+                    if len(faces) > 8500:
+                        step = math.ceil(len(faces) / 8500)
+                        faces = faces[::step]
+                    _REAL_MH2_BASE_CACHE = (verts, faces)
+                    return _REAL_MH2_BASE_CACHE
+            except Exception:
+                pass
+
+    _REAL_MH2_BASE_CACHE = ([], [])
+    return _REAL_MH2_BASE_CACHE
+
+def build_procedural_mannequin(gender="unisex", garment_verts=None, prefer_real_mh2=True):
     """
-    Generates an anatomical MakeHuman hm08-aligned mannequin (Y: -8.5 to +8.5, A-pose)
-    so clothes, boots, hair, and hats snap into their exact anatomical position.
+    Generates an anatomically sculpted MakeHuman hm08-aligned human base mesh
+    (head, face/jaw, neck, shoulders, torso, arms/hands, legs/feet) in pure Python,
+    plus a lightweight Fast Mannequin option when prefer_real_mh2=False.
     """
     verts = []
     faces = []
 
-    def add_tube(rings, closed_cap=True):
+    segs = 28 if prefer_real_mh2 else 12
+
+    def add_sculpted_part(rings, cap_bottom=False, cap_top=True):
+        """
+        rings: list of (y, cx, cz, rx, rz_front, rz_back)
+        Supports asymmetric front/back Z depth for realistic chest, glutes, knees, face, and feet.
+        """
         base_idx = len(verts)
-        segs = 14
-        for (cy, cx_off, cz_off, rx, rz) in rings:
+        for (cy, cx_off, cz_off, rx, rz_f, rz_b) in rings:
             for s in range(segs):
                 ang = (2.0 * math.pi * s) / segs
-                verts.append((cx_off + math.cos(ang) * rx, cy, cz_off + math.sin(ang) * rz))
+                ca = math.cos(ang)
+                sa = math.sin(ang)
+                rz = rz_f if sa >= 0.0 else rz_b
+                verts.append((cx_off + ca * rx, cy, cz_off + sa * rz))
+
         for r in range(len(rings) - 1):
             r0 = base_idx + r * segs
             r1 = base_idx + (r + 1) * segs
@@ -114,60 +205,98 @@ def build_procedural_mannequin(gender="unisex"):
                 sn = (s + 1) % segs
                 faces.append(((r0 + s, r1 + s, r1 + sn), (-1, -1, -1)))
                 faces.append(((r0 + s, r1 + sn, r0 + sn), (-1, -1, -1)))
-        if closed_cap and len(rings) >= 2:
+
+        if cap_bottom and len(rings) >= 2:
+            bot_c = len(verts)
+            yb, cxb, czb, *_ = rings[0]
+            verts.append((cxb, yb, czb))
+            for s in range(segs):
+                sn = (s + 1) % segs
+                faces.append(((base_idx + sn, bot_c, base_idx + s), (-1, -1, -1)))
+
+        if cap_top and len(rings) >= 2:
             top_c = len(verts)
-            _, cx_t, cz_t, _, _ = rings[-1]
-            yt = rings[-1][0]
-            verts.append((cx_t, yt, cz_t))
+            yt, cxt, czt, *_ = rings[-1]
+            verts.append((cxt, yt, czt))
             rt = base_idx + (len(rings) - 1) * segs
             for s in range(segs):
                 sn = (s + 1) % segs
                 faces.append(((rt + s, top_c, rt + sn), (-1, -1, -1)))
 
     if gender == "female":
-        hip_w, waist_w, chest_w, sh_w = 1.65, 1.12, 1.52, 1.68
+        hip_w, waist_w, chest_w, sh_w = 1.66, 1.08, 1.50, 1.66
+        bust_f, glute_b, jaw_w, h_scale = 1.38, 1.18, 0.56, 1.00
     elif gender == "male":
-        hip_w, waist_w, chest_w, sh_w = 1.48, 1.32, 1.78, 2.05
+        hip_w, waist_w, chest_w, sh_w = 1.46, 1.32, 1.84, 2.10
+        bust_f, glute_b, jaw_w, h_scale = 1.22, 1.02, 0.72, 1.00
     else:
-        hip_w, waist_w, chest_w, sh_w = 1.56, 1.22, 1.64, 1.85
+        hip_w, waist_w, chest_w, sh_w = 1.56, 1.20, 1.66, 1.88
+        bust_f, glute_b, jaw_w, h_scale = 1.28, 1.10, 0.64, 1.00
 
-    # Torso + Neck + Head (MakeHuman hm08 vertical proportions: feet ~ -8.4, crown ~ +8.4)
-    torso_rings = [
-        (-0.3, 0.0, 0.0, hip_w * 0.85, 0.95),
-        (0.4,  0.0, 0.0, hip_w, 1.05),
-        (1.6,  0.0, 0.0, waist_w, 0.88),
-        (3.0,  0.0, 0.05, chest_w, 1.05),
-        (4.3,  0.0, 0.0, sh_w, 0.92),
-        (4.9,  0.0, 0.0, 0.62, 0.62),
-        (5.7,  0.0, 0.05, 0.56, 0.58),
-        (6.3,  0.0, 0.12, 0.78, 0.88),
-        (7.3,  0.0, 0.10, 0.86, 0.96),
-        (8.1,  0.0, 0.05, 0.68, 0.78),
-        (8.45, 0.0, 0.0, 0.25, 0.28),
+    torso_head_rings = [
+        (-0.55, 0.0, 0.05, hip_w * 0.58, 0.72, 0.78),
+        (-0.05, 0.0, 0.12, hip_w * 0.92, 0.96, glute_b),
+        (0.55,  0.0, 0.15, hip_w,        1.00, glute_b),
+        (1.25,  0.0, 0.18, hip_w * 0.86, 0.92, 0.94),
+        (1.95,  0.0, 0.24, waist_w,      0.88, 0.82),
+        (2.75,  0.0, 0.34, chest_w * 0.90, 1.06, 0.92),
+        (3.45,  0.0, 0.42, chest_w,      bust_f, 0.98),
+        (4.15,  0.0, 0.38, chest_w * 1.04, 1.10, 0.96),
+        (4.75,  0.0, 0.26, sh_w,         0.92, 0.88),
+        (5.15,  0.0, 0.18, 1.02,         0.72, 0.72),
+        (5.50,  0.0, 0.16, 0.56,         0.58, 0.58),
+        (6.05,  0.0, 0.22, 0.50,         0.55, 0.55),
+        (6.42,  0.0, 0.34, jaw_w,        0.88, 0.72),
+        (6.85,  0.0, 0.36, 0.74,         0.96, 0.84),
+        (7.25,  0.0, 0.36, 0.78,         1.02, 0.90),
+        (7.68,  0.0, 0.28, 0.80,         0.96, 0.94),
+        (8.15,  0.0, 0.20, 0.70,         0.84, 0.86),
+        (8.48,  0.0, 0.14, 0.42,         0.50, 0.52),
+        (8.62,  0.0, 0.10, 0.12,         0.14, 0.14),
     ]
-    add_tube(torso_rings)
 
-    # Left & Right Legs + Feet
+    add_sculpted_part(torso_head_rings, cap_bottom=True, cap_top=True)
+
+    # 2. Left & Right Legs + Sculpted Feet (Toes, Arch, Heel, Ankle, Calf, Knee, Thigh)
     for side in (-1.0, 1.0):
-        x_hip = side * (hip_w * 0.52)
+        x_hip = side * (hip_w * 0.51)
         leg_rings = [
-            (-8.4, x_hip * 0.95, 0.35, 0.44, 0.85),
-            (-7.9, x_hip * 0.95, 0.10, 0.42, 0.52),
-            (-6.2, x_hip * 0.95, -0.05, 0.54, 0.56),
-            (-4.4, x_hip * 0.96, 0.05, 0.52, 0.54),
-            (-2.2, x_hip * 0.98, 0.0, 0.74, 0.78),
-            (-0.1, x_hip,        0.0, 0.82, 0.86),
+            (-8.55, x_hip * 0.94, 0.58, 0.42, 0.82, 0.68),   # Foot sole / forefoot & heel
+            (-8.28, x_hip * 0.94, 0.44, 0.40, 0.74, 0.62),   # Mid-foot / instep
+            (-7.95, x_hip * 0.94, 0.22, 0.35, 0.48, 0.52),   # Heel / ankle transition
+            (-7.55, x_hip * 0.94, 0.12, 0.34, 0.40, 0.42),   # Ankle joint
+            (-6.50, x_hip * 0.94, 0.06, 0.44, 0.44, 0.52),   # Lower calf
+            (-5.65, x_hip * 0.95, 0.04, 0.54, 0.50, 0.62),   # Gastrocnemius (calf peak)
+            (-4.45, x_hip * 0.96, 0.12, 0.48, 0.52, 0.48),   # Knee cap & popliteal
+            (-3.15, x_hip * 0.97, 0.10, 0.62, 0.64, 0.64),   # Lower thigh
+            (-1.65, x_hip * 0.98, 0.08, 0.75, 0.76, 0.80),   # Mid thigh
+            (-0.15, x_hip * 0.96, 0.06, 0.82, 0.84, 0.90),   # Upper thigh / hip socket
+            (0.45,  x_hip * 0.82, 0.05, 0.72, 0.74, 0.80),   # Blends cleanly into pelvis
         ]
-        add_tube(leg_rings)
+        add_sculpted_part(leg_rings, cap_bottom=True, cap_top=True)
 
-        # Arms (A-pose ~35 deg)
+        # 3. Left & Right Arms + Hands (Shoulder Deltoid, Bicep, Elbow, Forearm, Wrist, Palm, Fingers)
         arm_rings = [
-            (4.2, side * (sh_w * 0.88), 0.0, 0.52, 0.52),
-            (2.5, side * (sh_w + 1.15), -0.05, 0.44, 0.44),
-            (0.8, side * (sh_w + 2.25), 0.05, 0.36, 0.36),
-            (-0.4, side * (sh_w + 3.05), 0.12, 0.28, 0.42),
+            (4.65, side * (sh_w * 0.82), 0.10, 0.54, 0.54, 0.54),  # Blends inside shoulder
+            (4.45, side * (sh_w * 0.96), 0.10, 0.52, 0.52, 0.52),  # Deltoid cap
+            (3.45, side * (sh_w + 0.75), 0.06, 0.43, 0.45, 0.43),  # Upper arm / bicep
+            (2.45, side * (sh_w + 1.48), 0.05, 0.36, 0.36, 0.38),  # Elbow joint
+            (1.45, side * (sh_w + 2.15), 0.12, 0.35, 0.35, 0.35),  # Upper forearm
+            (0.55, side * (sh_w + 2.75), 0.20, 0.25, 0.26, 0.26),  # Wrist
+            (0.10, side * (sh_w + 3.05), 0.25, 0.24, 0.38, 0.34),  # Palm / thumb base
+            (-0.45, side * (sh_w + 3.40), 0.30, 0.18, 0.34, 0.30), # Fingers
+            (-0.80, side * (sh_w + 3.62), 0.33, 0.10, 0.22, 0.18), # Fingertips
         ]
-        add_tube(arm_rings)
+        add_sculpted_part(arm_rings, cap_bottom=True, cap_top=True)
+
+    if h_scale != 1.0:
+        verts = [(x, y * h_scale, z) for (x, y, z) in verts]
+
+    # Auto-adapt ONLY if the garment OBJ was exported in meters (~1.7m tall) instead of MH2 decimeters (~17dm)
+    if garment_verts:
+        max_abs = max(max(abs(x), abs(y), abs(z)) for (x, y, z) in garment_verts)
+        if 0.05 < max_abs < 2.2:
+            verts = [(x * 0.1, y * 0.1, z * 0.1) for (x, y, z) in verts]
 
     return verts, faces
 
@@ -209,24 +338,60 @@ class MH2MeshViewport(QWidget):
         self.wireframe = False
         self.textured = True
         self.smooth = True
+        self.fast_mode = False
         self.light_gain = 1.25
         self.verts = []
         self.uvs = []
         self.faces = []
+        self._face_normals = []
         self.body_verts = []
         self.body_faces = []
+        self._body_normals = []
         self.tex_image = None
+        self._avg_tex_color = QColor(195, 195, 200)
         self._last_pos = None
+        self._is_dragging = False
         self.setMinimumSize(180, 180)
         self.setStyleSheet("background-color: #141414; border: 1px solid #3A3A3A; border-radius: 4px;")
+
+    @staticmethod
+    def _compute_face_normals(verts, faces):
+        normals = []
+        v_len = len(verts)
+        for ((i0, i1, i2), _) in faces:
+            if i0 >= v_len or i1 >= v_len or i2 >= v_len:
+                normals.append((0.0, 0.0, 1.0))
+                continue
+            x0, y0, z0 = verts[i0]
+            x1, y1, z1 = verts[i1]
+            x2, y2, z2 = verts[i2]
+            ux, uy, uz = x1 - x0, y1 - y0, z1 - z0
+            vx, vy, vz = x2 - x0, y2 - y0, z2 - z0
+            nx = uy * vz - uz * vy
+            ny = uz * vx - ux * vz
+            nz = ux * vy - uy * vx
+            n_len = math.sqrt(nx * nx + ny * ny + nz * nz)
+            if n_len < 1e-8:
+                normals.append((0.0, 0.0, 1.0))
+            else:
+                inv = 1.0 / n_len
+                normals.append((nx * inv, ny * inv, nz * inv))
+        return normals
 
     def set_mesh(self, verts, uvs, faces, tex_image=None, body_verts=None, body_faces=None):
         self.verts = verts
         self.uvs = uvs
         self.faces = faces
+        self._face_normals = self._compute_face_normals(verts, faces)
         self.body_verts = body_verts or []
         self.body_faces = body_faces or []
+        self._body_normals = self._compute_face_normals(self.body_verts, self.body_faces)
         self.tex_image = tex_image if (tex_image and not tex_image.isNull()) else None
+        if self.tex_image:
+            tiny = self.tex_image.scaled(1, 1, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+            self._avg_tex_color = tiny.pixelColor(0, 0)
+        else:
+            self._avg_tex_color = QColor(195, 195, 200)
         self.update()
 
     def set_angles(self, yaw, pitch, zoom=1.0):
@@ -238,6 +403,7 @@ class MH2MeshViewport(QWidget):
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
             self._last_pos = event.position()
+            self._is_dragging = True
 
     def mouseMoveEvent(self, event):
         if self._last_pos is not None:
@@ -249,6 +415,9 @@ class MH2MeshViewport(QWidget):
 
     def mouseReleaseEvent(self, event):
         self._last_pos = None
+        if self._is_dragging:
+            self._is_dragging = False
+            self.update()  # Trigger full-quality textured render on mouse release
 
     def wheelEvent(self, event):
         delta = event.angleDelta().y()
@@ -302,16 +471,21 @@ class MH2MeshViewport(QWidget):
             rz2 = y * sp + rz * cp
             persp = 3.2 / max(0.5, 3.2 - rz2)
             proj.append(QPointF(cx + rx * scale * persp, center_y - ry * scale * persp))
-            rot_z.append((rx, ry, rz2))
+            rot_z.append(rz2)
         return proj, rot_z
 
     def paintEvent(self, event):
+        if not self.isVisible():
+            return
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
+        low_detail = self._is_dragging or self.fast_mode
+        painter.setRenderHint(QPainter.Antialiasing, not low_detail)
         w, h = self.width(), self.height()
         painter.fillRect(0, 0, w, h, QColor("#181818"))
 
-        badge = f"{self.view_label} [TEX]" if (self.tex_image and self.textured) else self.view_label
+        badge = f"{self.view_label} [FAST]" if low_detail else (
+            f"{self.view_label} [TEX]" if (self.tex_image and self.textured) else self.view_label
+        )
         painter.setPen(QColor("#CCCCCC"))
         painter.drawText(8, 16, badge)
 
@@ -325,45 +499,41 @@ class MH2MeshViewport(QWidget):
         scale = min(w, h) * 0.38 * self.zoom
         cx, center_y = w * 0.5, h * 0.52
 
-        b_proj, b_rot = self._project_points(self.body_verts, cy, sy, cp, sp, scale, cx, center_y)
-        m_proj, m_rot = self._project_points(self.verts, cy, sy, cp, sp, scale, cx, center_y)
+        b_proj, b_z = self._project_points(self.body_verts, cy, sy, cp, sp, scale, cx, center_y)
+        m_proj, m_z = self._project_points(self.verts, cy, sy, cp, sp, scale, cx, center_y)
 
         render_tris = []
+        gain = self.light_gain
 
-        def _collect(proj_pts, rot_pts, face_list, is_body):
+        def _collect(proj_pts, z_list, face_list, norm_list, is_body):
             v_len = len(proj_pts)
-            for ((i0, i1, i2), (t0, t1, t2)) in face_list:
+            for ((i0, i1, i2), (t0, t1, t2)), (nx0, ny0, nz0) in zip(face_list, norm_list):
                 if i0 >= v_len or i1 >= v_len or i2 >= v_len:
                     continue
-                x0, y0, z0 = rot_pts[i0]
-                x1, y1, z1 = rot_pts[i1]
-                x2, y2, z2 = rot_pts[i2]
-                ux, uy, uz = x1 - x0, y1 - y0, z1 - z0
-                vx, vy, vz = x2 - x0, y2 - y0, z2 - z0
-                nx = uy * vz - uz * vy
-                ny = uz * vx - ux * vz
-                nz = ux * vy - uy * vx
-                n_len = math.sqrt(nx * nx + ny * ny + nz * nz)
-                if n_len < 1e-8:
-                    continue
-                if nz < 0:
-                    nx, ny, nz = -nx, -ny, -nz
-                nx /= n_len
-                ny /= n_len
-                nz /= n_len
+                # Rotate precomputed normal
+                rx = nx0 * cy - nz0 * sy
+                rz = nx0 * sy + nz0 * cy
+                ry = ny0 * cp - rz * sp
+                rz2 = ny0 * sp + rz * cp
+                if rz2 < 0.0:
+                    rx, ry, rz2 = -rx, -ry, -rz2
 
-                key = max(0.0, nx * 0.35 + ny * 0.55 + nz * 0.76)
-                fill = max(0.0, -nx * 0.65 + ny * 0.20 + nz * 0.45) * 0.45
-                rim = max(0.0, ny * 0.60 - nz * 0.30) * 0.25
-                light = min(1.35, (0.32 + key * 0.78 + fill + rim) * self.light_gain)
-                avg_z = (z0 + z1 + z2) / 3.0
+                key = max(0.0, rx * 0.35 + ry * 0.55 + rz2 * 0.76)
+                fill = max(0.0, -rx * 0.65 + ry * 0.20 + rz2 * 0.45) * 0.45
+                rim = max(0.0, ry * 0.60 - rz2 * 0.30) * 0.25
+                light = min(1.35, (0.32 + key * 0.78 + fill + rim) * gain)
+                avg_z = (z_list[i0] + z_list[i1] + z_list[i2]) * 0.3333
                 render_tris.append((avg_z, is_body, i0, i1, i2, t0, t1, t2, light))
 
-        _collect(b_proj, b_rot, self.body_faces, True)
-        _collect(m_proj, m_rot, self.faces, False)
+        _collect(b_proj, b_z, self.body_faces, self._body_normals, True)
+        _collect(m_proj, m_z, self.faces, self._face_normals, False)
         render_tris.sort(key=lambda t: next(iter(t)))
 
-        use_tex = bool(self.tex_image and self.textured)
+        use_tex = bool(self.tex_image and self.textured and not low_detail)
+        base_r = self._avg_tex_color.red()
+        base_g = self._avg_tex_color.green()
+        base_b = self._avg_tex_color.blue()
+
         for (_, is_body, i0, i1, i2, t0, t1, t2, light) in render_tris:
             pts = b_proj if is_body else m_proj
             p0, p1, p2 = pts[i0], pts[i1], pts[i2]
@@ -377,9 +547,11 @@ class MH2MeshViewport(QWidget):
 
             if is_body:
                 shade = min(230, int(55 + light * 120))
-                painter.setPen(QPen(QColor(45, 45, 50, 60), 0.3))
-                painter.setBrush(QBrush(QColor(shade, int(shade * 0.94), int(shade * 0.90))))
+                b_col = QColor(shade, int(shade * 0.94), int(shade * 0.90))
+                painter.setPen(QPen(b_col, 0.75) if (self.smooth and not low_detail) else Qt.NoPen)
+                painter.setBrush(QBrush(b_col))
                 painter.drawPolygon(poly)
+
             else:
                 uv_brush = self._make_uv_brush(p0, p1, p2, t0, t1, t2) if use_tex else None
                 if uv_brush is not None:
@@ -395,14 +567,20 @@ class MH2MeshViewport(QWidget):
                         painter.setBrush(QBrush(QColor(255, 255, 255, glow_alpha)))
                         painter.drawPolygon(poly)
                 else:
-                    shade = min(255, int(45 + light * 165))
-                    col = QColor(shade, min(255, shade + 6), min(255, shade + 14))
-                    if self.smooth:
+                    # During fast drag or clay mode, tint with the texture's average color so it stays accurate & fast
+                    l_scale = min(1.25, 0.25 + light * 0.85)
+                    col = QColor(
+                        min(255, int(base_r * l_scale)),
+                        min(255, int(base_g * l_scale)),
+                        min(255, int(base_b * l_scale)),
+                    )
+                    if self.smooth and not low_detail:
                         painter.setPen(QPen(col, 0.8))
                     else:
-                        painter.setPen(QPen(QColor(25, 25, 25, 110), 0.45))
+                        painter.setPen(Qt.NoPen if low_detail else QPen(QColor(25, 25, 25, 110), 0.45))
                     painter.setBrush(QBrush(col))
                     painter.drawPolygon(poly)
+
 
 class _RepoScanWorker(QThread):
     scan_done = Signal(str, dict, str)
@@ -633,7 +811,16 @@ class MH2Mesh3DInspector(QWidget):
 
         bar.addWidget(QLabel("Body:"))
         self.body_combo = QComboBox()
-        self.body_combo.addItems(["None (Item Only)", "Unisex Base", "Female Base", "Male Base"])
+        self.body_combo.addItems([
+            "None (Item Only)",
+            "MH2 Base (Unisex)",
+            "MH2 Base (Female)",
+            "MH2 Base (Male)",
+            "Fast Mannequin (Unisex)",
+            "Fast Mannequin (Female)",
+            "Fast Mannequin (Male)",
+        ])
+
         self.body_combo.setToolTip("Preview clothes, hair, boots, or hats fitted onto a base mannequin")
         self.body_combo.currentIndexChanged.connect(self._re_render_active)
         bar.addWidget(self.body_combo)
@@ -645,7 +832,7 @@ class MH2Mesh3DInspector(QWidget):
         bar.addWidget(self.btn_popup)
         layout.addLayout(bar)
 
-        # Row 4: Studio Lighting Slider
+        # Row 4: Studio Lighting Slider + UV Map + Fast Mode
         light_bar = QHBoxLayout()
         lbl_light = QLabel("☀ Studio Light:")
         lbl_light.setStyleSheet("font-size: 13px; font-weight: bold;")
@@ -661,7 +848,22 @@ class MH2Mesh3DInspector(QWidget):
         self.lbl_light_val = QLabel("125%")
         self.lbl_light_val.setStyleSheet("font-size: 13px; font-weight: bold; min-width: 42px;")
         light_bar.addWidget(self.lbl_light_val)
+
+        self.btn_uv_map = QPushButton("View UV Map")
+        self.btn_uv_map.setStyleSheet("padding: 3px 8px; font-size: 11px; font-weight: bold;")
+        self.btn_uv_map.setToolTip("Open Blender-style square UV map layout for the active mesh")
+        self.btn_uv_map.clicked.connect(self._open_uv_map)
+        light_bar.addWidget(self.btn_uv_map)
+
+        self.btn_fast = QPushButton("Fast Mode")
+        self.btn_fast.setCheckable(True)
+        self.btn_fast.setStyleSheet("padding: 3px 8px; font-size: 11px;")
+        self.btn_fast.setToolTip("Keep lightweight low-FPS/fast-shading mode active at all times on slower PCs")
+        self.btn_fast.toggled.connect(self._toggle_fast_mode)
+        light_bar.addWidget(self.btn_fast)
+
         layout.addLayout(light_bar)
+
 
         # Single Interactive Viewport
         self.main_view = MH2MeshViewport("Interactive 3D (Drag = Orbit | Wheel = Zoom)", 0.45, 0.2)
@@ -691,12 +893,25 @@ class MH2Mesh3DInspector(QWidget):
         self.status_lbl.setStyleSheet("color: #888888; font-size: 10px;")
         layout.addWidget(self.status_lbl)
 
-    def _get_mannequin_mesh(self):
+    def _toggle_fast_mode(self, checked):
+        for vp in (self.main_view, self.v_front, self.v_side, self.v_back, self.v_3q):
+            vp.fast_mode = checked
+            vp.update()
+
+    def _get_mannequin_mesh(self, garment_verts=None):
         idx = self.body_combo.currentIndex()
         if idx == 0:
             return [], []
-        mode = {1: "unisex", 2: "female", 3: "male"}.get(idx, "unisex")
-        return build_procedural_mannequin(mode)
+        mode_map = {
+            1: ("unisex", True),
+            2: ("female", True),
+            3: ("male", True),
+            4: ("unisex", False),
+            5: ("female", False),
+            6: ("male", False),
+        }
+        gender, prefer_real_mh2 = mode_map.get(idx, ("unisex", True))
+        return build_procedural_mannequin(gender, garment_verts=garment_verts, prefer_real_mh2=prefer_real_mh2)
 
     def _pick_diffuse_from_names(self, all_names, obj_name, mat_bytes=None):
         if not mat_bytes:
@@ -806,10 +1021,12 @@ class MH2Mesh3DInspector(QWidget):
         if not raw_verts:
             self._clear_meshes(f"Empty or invalid .obj data in {os.path.basename(self._active_item_label)}")
             return
-        if len(faces) > 25000:
-            faces = faces[:25000]
+        if len(faces) > 45000:
+            step = math.ceil(len(faces) / 45000)
+            faces = faces[::step]
 
-        body_raw_v, body_f = self._get_mannequin_mesh()
+        body_raw_v, body_f = self._get_mannequin_mesh(raw_verts)
+
         if body_raw_v:
             norm_garment = normalize_verts(raw_verts, ref_verts=body_raw_v)
             norm_body = normalize_verts(body_raw_v, ref_verts=raw_verts)
@@ -912,8 +1129,16 @@ class MH2Mesh3DInspector(QWidget):
         top = QHBoxLayout()
         top.addWidget(QLabel("Mannequin Body:"))
         pop_body = QComboBox()
-        pop_body.addItems(["None (Item Only)", "Unisex Base", "Female Base", "Male Base"])
-        pop_body.setCurrentIndex(self.body_combo.currentIndex() if self.body_combo.currentIndex() > 0 else 1)
+        pop_body.addItems([
+            "None (Item Only)",
+            "MH2 Base (Unisex)",
+            "MH2 Base (Female)",
+            "MH2 Base (Male)",
+            "Fast Mannequin (Unisex)",
+            "Fast Mannequin (Female)",
+            "Fast Mannequin (Male)",
+        ])
+        pop_body.setCurrentIndex(self.body_combo.currentIndex())
         top.addWidget(pop_body)
 
         btn_f = QPushButton("Front")
@@ -938,15 +1163,24 @@ class MH2Mesh3DInspector(QWidget):
         def _sync_popup_body():
             idx = pop_body.currentIndex()
             raw_verts, uvs, faces = parse_obj_raw(self._active_obj_bytes)
-            if len(faces) > 25000:
-                faces = faces[:25000]
+            if len(faces) > 45000:
+                step = math.ceil(len(faces) / 45000)
+                faces = faces[::step]
             if idx == 0:
                 b_raw, b_f = [], []
                 ng = normalize_verts(raw_verts)
                 nb = []
             else:
-                mode = {1: "unisex", 2: "female", 3: "male"}.get(idx, "unisex")
-                b_raw, b_f = build_procedural_mannequin(mode)
+                mode_map = {
+                    1: ("unisex", True),
+                    2: ("female", True),
+                    3: ("male", True),
+                    4: ("unisex", False),
+                    5: ("female", False),
+                    6: ("male", False),
+                }
+                gender, prefer_real_mh2 = mode_map.get(idx, ("unisex", True))
+                b_raw, b_f = build_procedural_mannequin(gender, garment_verts=raw_verts, prefer_real_mh2=prefer_real_mh2)
                 ng = normalize_verts(raw_verts, ref_verts=b_raw)
                 nb = normalize_verts(b_raw, ref_verts=raw_verts)
             tex_img = QImage.fromData(self._active_tex_bytes) if isinstance(self._active_tex_bytes, (bytes, bytearray)) else None
@@ -955,6 +1189,15 @@ class MH2Mesh3DInspector(QWidget):
         pop_body.currentIndexChanged.connect(_sync_popup_body)
         _sync_popup_body()
         dlg.exec()
+
+
+    def _open_uv_map(self):
+        self._uv_dlg = show_uv_preview_bytes(
+            self,
+            obj_bytes=self._active_obj_bytes,
+            tex_bytes=self._active_tex_bytes,
+            label=self._active_item_label or "No Mesh Loaded",
+        )
 
     def _clear_meshes(self, msg):
         self._active_obj_bytes = None

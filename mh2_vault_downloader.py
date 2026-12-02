@@ -1,5 +1,5 @@
 """
-MakeHuman 2 Vault Downloader V1.1
+MakeHuman 2 Vault Downloader V1.3
 Contributed to the MH2 Community by Elvaerwyn_MH2 2026
 """
 
@@ -330,12 +330,10 @@ class MH2VaultDownloaderTab(QWidget):
         c2_lay = QVBoxLayout(col2)
 
         self.preview_tabs = QTabWidget()
-        self.thumb_preview = PanZoomImageViewer("Select an asset from the list\n(Wheel = Zoom • Drag = Pan • Double-Click = Reset)", min_height=180)
-        self.preview_tabs.addTab(self.thumb_preview, "2D Thumbnail")
-
-        self.thumb_preview.setMinimumHeight(180)
-        self.thumb_preview.setAlignment(Qt.AlignCenter)
-        self.thumb_preview.setStyleSheet("background-color: #161616; color: #888888; border: 1px solid #3A3A3A;")
+        self.thumb_preview = PanZoomImageViewer(
+            "Select an asset from the list\n(Wheel = Zoom • Drag = Pan • Double-Click = Reset)",
+            min_height=180,
+        )
         self.preview_tabs.addTab(self.thumb_preview, "2D Thumbnail")
 
         self.vault_3d = MH2Mesh3DInspector()
@@ -465,40 +463,68 @@ class MH2VaultDownloaderTab(QWidget):
         except Exception:
             pass
 
-    def _get_record_icon(self, key, rec, auto_fetch=True):
-        from PySide6.QtGui import QIcon
-        if not isinstance(rec, dict):
-         return QIcon()
+    def _resolve_thumb_source(self, key, rec):
         title = str(rec.get("title", key))
         files = rec.get("files") if isinstance(rec.get("files"), dict) else {}
+
         thumb_url = str(files.get("thumb", rec.get("thumb", ""))).strip()
-        clean_url, _, _ = thumb_url.partition("?")
-        clean_name = os.path.basename(clean_url) if clean_url else ""
+        render_url = str(files.get("render", rec.get("render", ""))).strip()
+        primary_url = thumb_url or render_url
 
         rdir = self._render_dir()
         safe_title = "".join(c if (c.isalnum() or c in "_-.") else "_" for c in title)
-        candidates = [
-         os.path.join(rdir, f"{safe_title}.thumb"),
-         os.path.join(rdir, f"{key}.thumb"),
-         os.path.join(rdir, f"{key}.png"),
-        ]
-        if clean_name:
-         candidates.insert(0, os.path.join(rdir, clean_name))
+
+        # Build cache save filename (prefix with key_ if falling back to render to avoid preview.png collisions)
+        save_name = ""
+        if primary_url:
+            p_clean, _, _ = primary_url.partition("?")
+            raw_bname = os.path.basename(p_clean)
+            if raw_bname:
+                save_name = raw_bname if thumb_url else f"{key}_{raw_bname}"
+
+        candidates = []
+        if save_name:
+            candidates.append(os.path.join(rdir, save_name))
+        for url in (thumb_url, render_url):
+            if url:
+                c_url, _, _ = url.partition("?")
+                bname = os.path.basename(c_url)
+                if bname:
+                    candidates.append(os.path.join(rdir, f"{key}_{bname}"))
+                    candidates.append(os.path.join(rdir, bname))
+
+        candidates.extend([
+            os.path.join(rdir, f"{safe_title}.thumb"),
+            os.path.join(rdir, f"{safe_title}.png"),
+            os.path.join(rdir, f"{key}.thumb"),
+            os.path.join(rdir, f"{key}.png"),
+            os.path.join(rdir, f"{key}.jpg"),
+        ])
 
         for path in candidates:
-         if os.path.exists(path) and os.path.getsize(path) > 0:
-             pix = QPixmap(path)
-             if not pix.isNull():
-                 return QIcon(pix.scaled(36, 36, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            if os.path.exists(path) and os.path.getsize(path) > 0:
+                return path, primary_url, save_name
 
-        if auto_fetch and thumb_url and thumb_url.startswith("http") and clean_name:
-         dest = os.path.join(rdir, clean_name)
-         worker = _SingleThumbWorker(key, thumb_url, dest)
-         worker.loaded.connect(lambda _k, _p: self._refresh_fav_list())
-         self._thumb_workers.append(worker)
-         worker.finished.connect(lambda w=worker: self._thumb_workers.remove(w) if w in self._thumb_workers else None)
-         worker.start()
+        return None, primary_url, save_name
+
+    def _get_record_icon(self, key, rec, auto_fetch=True):
+        if not isinstance(rec, dict):
+            return QIcon()
+        local_path, fetch_url, save_name = self._resolve_thumb_source(key, rec)
+        if local_path:
+            pix = QPixmap(local_path)
+            if not pix.isNull():
+                return QIcon(pix.scaled(36, 36, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+        if auto_fetch and fetch_url and fetch_url.startswith("http") and save_name:
+            dest = os.path.join(self._render_dir(), save_name)
+            worker = _SingleThumbWorker(key, fetch_url, dest)
+            worker.loaded.connect(lambda _k, _p: self._refresh_fav_list())
+            self._thumb_workers.append(worker)
+            worker.finished.connect(lambda w=worker: self._thumb_workers.remove(w) if w in self._thumb_workers else None)
+            worker.start()
         return QIcon()
+
 
     def _refresh_fav_list(self):
      self.fav_list.clear()
@@ -633,23 +659,49 @@ class MH2VaultDownloaderTab(QWidget):
         self._load_3d_for_record(rec)
 
     def _load_3d_for_record(self, rec):
-        files = rec.get("files") if isinstance(rec.get("files"), dict) else {}
-        file_urls = [v.strip() for v in files.values() if isinstance(v, str) and v.strip()]
+     non_mesh_types = {
+         "target", "targets", "model", "models", "skin", "skins",
+         "material", "materials", "pose", "poses", "expression",
+         "expressions", "rig", "rigs", "animation", "animations",
+         "theme", "themes"
+     }
+     atype = str(rec.get("type", "")).lower().strip()
+     files = rec.get("files") if isinstance(rec.get("files"), dict) else {}
+     file_urls = [v.strip() for v in files.values() if isinstance(v, str) and v.strip()]
 
-        host = ".".join(["raw", "githubusercontent", "com"])
-        repo_base = "/".join(["https:/", host, "Makehuman-2", "MH2_Legacy_Vault", "main", ""])
+     has_3d_file = any(
+         u.partition("?")[0].lower().endswith((".obj", ".mhclo", ".proxy"))
+         for u in file_urls
+     )
 
-        def _abs_url(u):
+     tab_idx = self.preview_tabs.indexOf(self.vault_3d) if hasattr(self, "preview_tabs") else -1
+
+     # Hide 3D tab ONLY for non-mesh categories (targets, models, skins, poses, expressions, rigs, materials)
+     if atype in non_mesh_types and not has_3d_file:
+         self.vault_3d._clear_meshes("3D preview not applicable for this asset type.")
+         if tab_idx >= 0:
+             self.preview_tabs.setCurrentIndex(0)
+             self.preview_tabs.setTabVisible(tab_idx, False)
+         return
+
+     if tab_idx >= 0:
+         self.preview_tabs.setTabVisible(tab_idx, True)
+
+
+         host = ".".join(["raw", "githubusercontent", "com"])
+         repo_base = "/".join(["https:/", host, "Makehuman-2", "MH2_Legacy_Vault", "main", ""])
+
+         def _abs_url(u):
             return u if u.startswith("http") else (repo_base + u.lstrip("/"))
 
-        obj_url = None
-        for u in file_urls:
+         obj_url = None
+         for u in file_urls:
             clean_u, _, _ = u.partition("?")
             if clean_u.lower().endswith(".obj"):
                 obj_url = _abs_url(u)
                 break
 
-        if not obj_url:
+         if not obj_url:
             for u in file_urls:
                 clean_u, _, q_part = u.partition("?")
                 if clean_u.lower().endswith((".mhclo", ".proxy")):
@@ -657,57 +709,42 @@ class MH2VaultDownloaderTab(QWidget):
                     obj_url = _abs_url(root_path + ".obj" + (f"?{q_part}" if q_part else ""))
                     break
 
-        # Find .mhmat URL in rec["files"] (or derive from .mhclo/.obj URL)
-        mat_url = None
-        for u in file_urls:
+         mat_url = None
+         for u in file_urls:
             clean_u, _, _ = u.partition("?")
             if clean_u.lower().endswith(".mhmat"):
                 mat_url = _abs_url(u)
                 break
-        if not mat_url and obj_url:
+         if not mat_url and obj_url:
             clean_o, _, q_part = obj_url.partition("?")
             root_o, _ = os.path.splitext(clean_o)
             mat_url = root_o + ".mhmat" + (f"?{q_part}" if q_part else "")
 
-        all_abs_urls = [_abs_url(u) for u in file_urls]
-        if obj_url:
+         all_abs_urls = [_abs_url(u) for u in file_urls]
+         if obj_url:
             self.vault_3d.load_from_url(obj_url, mat_url=mat_url, extra_urls=all_abs_urls)
-        else:
+         else:
             self.vault_3d._clear_meshes("No .obj or .mhclo mesh listed for this asset.")
-
+            if hasattr(self, "preview_tabs"):
+                self.preview_tabs.setCurrentIndex(0)
+                self.preview_tabs.setTabVisible(1, False)
 
     def _show_or_fetch_thumb(self, key, rec):
-        title = str(rec.get("title", key))
-        files = rec.get("files") if isinstance(rec.get("files"), dict) else {}
-        thumb_url = str(files.get("thumb", rec.get("thumb", ""))).strip()
-        clean_url, _, _ = thumb_url.partition("?")
-        clean_name = os.path.basename(clean_url) if clean_url else ""
+        local_path, fetch_url, save_name = self._resolve_thumb_source(key, rec)
+        if local_path:
+            pix = QPixmap(local_path)
+            if not pix.isNull():
+                self.thumb_preview.setPixmap(pix)
+                return
 
-        rdir = self._render_dir()
-        safe_title = "".join(c if (c.isalnum() or c in "_-.") else "_" for c in title)
-        candidates = [
-            os.path.join(rdir, f"{safe_title}.thumb"),
-            os.path.join(rdir, f"{key}.thumb"),
-            os.path.join(rdir, f"{key}.png"),
-        ]
-        if clean_name:
-            candidates.insert(0, os.path.join(rdir, clean_name))
-
-        for path in candidates:
-            if os.path.exists(path) and os.path.getsize(path) > 0:
-                pix = QPixmap(path)
-                if not pix.isNull():
-                    self.thumb_preview.setPixmap(pix.scaled(220, 170, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-                    return
-
-        if thumb_url and thumb_url.startswith("http") and clean_name:
+        if fetch_url and fetch_url.startswith("http") and save_name:
             self.thumb_preview.clear()
             self.thumb_preview.setText("Loading thumbnail...")
-            dest = os.path.join(rdir, clean_name)
-            worker = _SingleThumbWorker(key, thumb_url, dest)
+            dest = os.path.join(self._render_dir(), save_name)
+            worker = _SingleThumbWorker(key, fetch_url, dest)
             worker.loaded.connect(self._on_thumb_ready)
             self._thumb_workers.append(worker)
-            worker.finished.connect(lambda: self._thumb_workers.remove(worker) if worker in self._thumb_workers else None)
+            worker.finished.connect(lambda w=worker: self._thumb_workers.remove(w) if w in self._thumb_workers else None)
             worker.start()
         else:
             self.thumb_preview.clear()

@@ -1,5 +1,5 @@
 """
-MakeHuman 2 Community Archive Downloader V5.1sa - Elvaerwyn_MH2 2026
+MakeHuman 2 Community Archive Downloader V5.2sa - Elvaerwyn_MH2 2026
 Completely Independent Visual Content Browser, Search Engine, Cart & Favorites Matrix
 """
 
@@ -14,10 +14,11 @@ from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtGui import QPixmap, QIcon
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLineEdit,
-    QLabel, QTextEdit, QProgressBar, QScrollArea, QGridLayout, 
-    QFrame, QComboBox, QApplication, QMessageBox, QGroupBox, 
-    QStyle, QDockWidget, QTabWidget, QCheckBox
+    QLabel, QTextEdit, QProgressBar, QScrollArea, QGridLayout,
+    QFrame, QComboBox, QApplication, QMessageBox, QGroupBox,
+    QStyle, QDockWidget, QTabWidget, QCheckBox, QSplitter
 )
+
 from mh2_standalone_core import PanZoomImageViewer
 
 
@@ -34,9 +35,34 @@ def safe_urlopen(req, timeout=15):
             return urllib.request.urlopen(req, timeout=timeout, context=unverified_ctx)
         raise
 
+
 # ===========================================
-# SECTION 1: THE BACKGROUND DOWNLOAD WORKER
+# SECTION 1: THE BACKGROUND DOWNLOAD WORKERS
 # ===========================================
+class QuickThumbWorker(QThread):
+    done = Signal(bool)
+
+    def __init__(self, url, dest_path, parent=None):
+        super().__init__(parent)
+        self.url = url
+        self.dest_path = dest_path
+
+    def run(self):
+        try:
+            req = urllib.request.Request(self.url, headers={"User-Agent": "MH2_Archive_Downloader/3.2"})
+            with safe_urlopen(req, timeout=15) as response:
+                data = response.read()
+            if data:
+                os.makedirs(os.path.dirname(self.dest_path), exist_ok=True)
+                with open(self.dest_path, "wb") as f:
+                    f.write(data)
+                self.done.emit(True)
+            else:
+                self.done.emit(False)
+        except Exception:
+            self.done.emit(False)
+
+
 class AssetDownloadWorker(QThread):
     progress_signal = Signal(int)
     log_signal = Signal(str)
@@ -52,7 +78,7 @@ class AssetDownloadWorker(QThread):
     def run(self):
         files = self.asset_entry.get("files", [])
         url_pack_target = self.asset_entry.get("url", "")
-        
+
         if not files and url_pack_target:
             files = [url_pack_target]
 
@@ -61,6 +87,8 @@ class AssetDownloadWorker(QThread):
             self.finished_signal.emit(False, self.error)
             return
 
+        raw_host = ".".join(["raw", "githubusercontent", "com"])
+        gh_host = ".".join(["github", "com"])
         total_files = len(files)
         for index, remote_rel_path in enumerate(files):
             try:
@@ -70,49 +98,49 @@ class AssetDownloadWorker(QThread):
                 if clean_rel_path.startswith("http"):
                     source_url = clean_rel_path
                 elif "releases/download/" in clean_rel_path:
-                    source_url = f"https://github.com/{clean_rel_path}".replace(" ", "%20")
+                    source_url = f"https://{gh_host}/{clean_rel_path}".replace(" ", "%20")
                 else:
-                    source_url = f"https://raw.githubusercontent.com/{self.repo_path}/main/{clean_rel_path}".replace(" ", "%20")
-                
+                    source_url = f"https://{raw_host}/{self.repo_path}/main/{clean_rel_path}".replace(" ", "%20")
+
                 destination_path = os.path.normpath(os.path.join(self.local_target_base, os.path.basename(clean_rel_path)))
                 os.makedirs(os.path.dirname(destination_path), exist_ok=True)
-                
+
                 req = urllib.request.Request(source_url, headers={"User-Agent": "MH2_Archive_Downloader/3.2"})
                 with safe_urlopen(req, timeout=25) as response:
-
                     with open(destination_path, "wb") as output_file:
                         output_file.write(response.read())
-                
+
                 self.progress_signal.emit(int(((index + 1) / total_files) * 100))
             except Exception as e:
                 self.error = f"Download failure: {str(e)}\nTarget URL: {source_url}"
                 self.finished_signal.emit(False, self.error)
                 return
         self.finished_signal.emit(True, "Asset package safely pulled and staged!")
+
+
 # =============================================
 # SECTION 2: STANDALONE CARD DISPLAY COMPONENT
 # =============================================
 class MH2AssetCard(QFrame):
     def __init__(self, key, data, mode, browser_panel):
         super().__init__()
-        self.key = str(key)          
-        self.data = data        
-        self.mode = mode        
+        self.key = str(key)
+        self.data = data
+        self.mode = mode
         self.browser = browser_panel
-        
+
         self.setFrameShape(QFrame.StyledPanel)
         self.setFrameShadow(QFrame.Raised)
         self.setLineWidth(1)
         self.setFixedSize(145, 235)
-        
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 6, 6, 6)
         layout.setSpacing(4)
-        
-        # Header Controls: Star / Favorite Button Strip
+
         header_row = QHBoxLayout()
         header_row.setContentsMargins(0, 0, 0, 0)
-        
+
         self.fav_btn = QPushButton("☆")
         self.fav_btn.setFixedSize(22, 20)
         self.fav_btn.setToolTip("Toggle Favorite")
@@ -120,81 +148,111 @@ class MH2AssetCard(QFrame):
         self.fav_btn.clicked.connect(self.toggle_favorite_status)
         header_row.addWidget(self.fav_btn, 0, Qt.AlignLeft)
         header_row.addStretch()
-        
+
         layout.addLayout(header_row)
-        
-        # Image Thumbnail Canvas
+
         self.thumb_label = QLabel()
         self.thumb_label.setFixedSize(133, 100)
         self.thumb_label.setAlignment(Qt.AlignCenter)
         layout.addWidget(self.thumb_label)
-        
-        # Meta Title String Display Label
+
         asset_title = str(self.data.get("title", self.key))
         if len(asset_title) > 18:
             asset_title = asset_title[:15] + "..."
-            
+
         self.title_label = QLabel(asset_title)
         self.title_label.setAlignment(Qt.AlignCenter)
         self.title_label.setStyleSheet("font-weight: bold; font-size: 11px;")
         layout.addWidget(self.title_label)
-        
-        # Interactive Grid Action Row Buttons
+
         btn_row = QHBoxLayout()
         self.action_btn = QPushButton("Inspect")
         self.action_btn.clicked.connect(lambda: self.browser.highlight_asset(self))
         btn_row.addWidget(self.action_btn)
-        
+
         self.cart_btn = QPushButton("+ Cart")
         self.cart_btn.clicked.connect(self.toggle_cart_status)
         btn_row.addWidget(self.cart_btn)
-        
+
         layout.addLayout(btn_row)
-        
-        # Initialize thumbnail pipeline
+
         self.refresh_thumbnail_preview()
         self.update_card_ui_states()
 
-    def refresh_thumbnail_preview(self):
-        """Locates cached thumbnails, falls back to direct live raw image downloads."""
-        env = self.browser.mh_glob.env
-        
-        # 1. Clean up key base names for standard file name checking matches
-        clean_key_base = self.key.replace(".zip", "").replace("_unzip", "").replace("_Kit", "").replace("_kit", "").lower()
-        if clean_key_base.startswith("pd_"): 
-            clean_key_base = clean_key_base[3:]
-        if "wonder_woman" in clean_key_base: 
-            clean_key_base = "ww_kit"
-        if "poison_ivy" in clean_key_base: 
-            clean_key_base = "pduck_ivy"
-
-        possible_names = [
-            self.key + ".thumb", 
-            self.key + ".png", 
-            f"{clean_key_base}_demo.png", 
-            f"{clean_key_base}.thumb"
-        ]
-
+    def _build_thumb_url_and_name(self):
         manifest_thumb = self.data.get("thumb", "").strip()
-        if manifest_thumb:
-            possible_names.insert(0, os.path.basename(manifest_thumb))
+        if not manifest_thumb:
+            return "", ""
+        raw_host = ".".join(["raw", "githubusercontent", "com"])
+        gh_host = ".".join(["github", "com"])
+        raw_url = (
+            manifest_thumb.replace(f"https://{gh_host}", f"https://{raw_host}")
+            .replace(f"http://{gh_host}", f"https://{raw_host}")
+            .replace("/blob/main/", "/main/")
+            .replace("/tree/main/", "/main/")
+            .replace("/blob/master/", "/master/")
+            .replace("/tree/master/", "/master/")
+        )
+        if not raw_url.startswith("http"):
+            repo_path = self.browser.get_current_repo_path()
+            if repo_path.startswith("http"):
+                repo_base = repo_path.rsplit("/", 1)[0]
+                raw_url = f"{repo_base}/{raw_url.lstrip('/')}"
+            else:
+                raw_url = f"https://{raw_host}/{repo_path}/main/{raw_url.lstrip('/')}"
+        raw_url = raw_url.replace(" ", "%20")
+        clean_u, _, _ = raw_url.partition("?")
+        return raw_url, os.path.basename(clean_u)
 
-        # 2. Check localized cache directories exactly in the profile user space
+    def refresh_thumbnail_preview(self):
+        env = self.browser.mh_glob.env
         cache_dir = os.path.normpath(os.path.join(env.path_userdata, "downloads", env.basename, "render"))
         os.makedirs(cache_dir, exist_ok=True)
-        
+
+        raw_url, raw_bname = self._build_thumb_url_and_name()
+
+        clean_key_base = self.key
+        for pref in ("hm08-", "common-", "fantasy-", "mh2bot-", "legacy-"):
+            if clean_key_base.lower().startswith(pref):
+                clean_key_base = clean_key_base[len(pref):]
+                break
+        clean_key_base = (
+            clean_key_base.replace(".zip", "")
+            .replace("_unzip", "")
+            .replace("_Kit", "")
+            .replace("_kit", "")
+            .lower()
+        )
+        if clean_key_base.startswith("pd_"):
+            clean_key_base = clean_key_base[3:]
+        if "wonder_woman" in clean_key_base:
+            clean_key_base = "ww_kit"
+        if "poison_ivy" in clean_key_base:
+            clean_key_base = "pduck_ivy"
+
+        possible_names = []
+        if raw_bname:
+            possible_names.append(f"{self.key}__{raw_bname}")
+            possible_names.append(raw_bname)
+        possible_names.extend([
+            self.key + ".thumb",
+            self.key + ".png",
+            f"{clean_key_base}.thumb",
+            f"{clean_key_base}.png",
+            f"{clean_key_base}_demo.png",
+        ])
+
         local_thumb_path = None
         for name in possible_names:
             p1 = os.path.normpath(os.path.join(cache_dir, name))
-            if os.path.exists(p1) and os.path.getsize(p1) > 0: 
+            if os.path.exists(p1) and os.path.getsize(p1) > 0:
                 local_thumb_path = p1
                 break
             p2 = os.path.normpath(os.path.join(self.browser.local_install_destination, name))
-            if os.path.exists(p2) and os.path.getsize(p2) > 0: 
+            if os.path.exists(p2) and os.path.getsize(p2) > 0:
                 local_thumb_path = p2
                 break
 
-        # 3. Load image from disk instantly if it exists
         if local_thumb_path and os.path.exists(local_thumb_path):
             pix = QPixmap(local_thumb_path)
             if not pix.isNull():
@@ -202,24 +260,13 @@ class MH2AssetCard(QFrame):
                 self.thumb_label.setStyleSheet("border: 1px solid #555555; border-radius: 2px;")
                 return
 
-        # 4. absolute URL transformer for raw assets
-        if manifest_thumb:
-            raw_url = manifest_thumb.replace("https://github.com", "https://raw.githubusercontent.com")
-            raw_url = raw_url.replace("http://github.com", "https://raw.githubusercontent.com")
-            raw_url = raw_url.replace("/blob/main/", "/main/").replace("/tree/main/", "/main/")
-            raw_url = raw_url.replace("/blob/master/", "/master/").replace("/tree/master/", "/master/")
-
-            out_name = os.path.basename(raw_url)
-            target_download_path = os.path.normpath(os.path.join(cache_dir, out_name))
-            
+        if raw_url and raw_bname:
+            target_download_path = os.path.normpath(os.path.join(cache_dir, f"{self.key}__{raw_bname}"))
             if not os.path.exists(target_download_path):
-                try:
-                    self.thumb_label.setText("🔄 Syncing...")
-                    self.thumb_label.setStyleSheet("color: #D35400; font-size: 9px;")
-                    self.browser.async_pull_thumbnail(raw_url, target_download_path, self)
-                    return
-                except Exception:
-                    pass
+                self.thumb_label.setText("🔄 Syncing...")
+                self.thumb_label.setStyleSheet("color: #D35400; font-size: 9px;")
+                self.browser.async_pull_thumbnail(raw_url, target_download_path, self)
+                return
 
         self.thumb_label.setText("📦 No Local Preview\n[Ready to Sync]")
         self.thumb_label.setStyleSheet("background-color: rgba(0, 0, 0, 40); color: #888888; font-size: 9px; border: 1px dashed #444444; border-radius: 2px;")
@@ -229,7 +276,7 @@ class MH2AssetCard(QFrame):
             self.fav_btn.setText("★")
         else:
             self.fav_btn.setText("☆")
-            
+
         if self.key in self.browser.download_cart:
             self.cart_btn.setText("In Cart ✓")
             self.cart_btn.setStyleSheet("font-weight: bold; color: #2ECC71;")
@@ -256,6 +303,8 @@ class MH2AssetCard(QFrame):
         self.update_card_ui_states()
         if self.browser.current_view_mode == "CART":
             self.browser.filter_browser_grid()
+
+
 # =======================================================
 # SECTION 3: THE MASTER DETACHED EXPLORER BACKEND PANEL
 # =======================================================
@@ -272,12 +321,12 @@ class MH2AssetBrowserPanel(QWidget):
         self._thumb_threads = []
         self._dl_workers = []
 
+        raw_host = ".".join(["raw", "githubusercontent", "com"])
         self.repositories = {
             "Creative Commons BY (Attribution)": "Makehuman-2/MH2_Asset_Repository_CC-By",
             "Creative Commons 0 (Public Domain)": "Makehuman-2/MH2_Asset_Repository_CCO",
             "AGPL (Copyleft Software Archive)": "Makehuman-2/MH2_Asset_repository_AGPL",
-            "Creator Portal(Current and Recent Uploads)": "https://raw.githubusercontent.com/Makehuman-2/MH2_Creator_Portal/main/manifest.json"
-                                                 
+            "Creator Portal(Current and Recent Uploads)": f"https://{raw_host}/Makehuman-2/MH2_Creator_Portal/main/manifest.json",
         }
         env = self.mh_glob.env
         base_user_data = env.path_userdata.replace("\\", "/")
@@ -291,12 +340,15 @@ class MH2AssetBrowserPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 6, 6, 6)
         layout.setSpacing(6)
-        layout.addWidget(QLabel("Active Repository Destination Tracker:"))
+
+        # Top Repository & View Mode Bar (matches Vault Downloader top header height)
         repo_row = QHBoxLayout()
+        repo_row.addWidget(QLabel("Repository:"))
         self.repo_dropdown = QComboBox()
         self.repo_dropdown.addItems(list(self.repositories.keys()))
         self.repo_dropdown.currentIndexChanged.connect(self.fetch_remote_manifest)
         repo_row.addWidget(self.repo_dropdown, 1)
+
         self.btn_refresh = QPushButton("🔄 Refresh")
         self.btn_refresh.setToolTip("Force reload the current remote repository asset manifest catalog")
         self.btn_refresh.clicked.connect(self.fetch_remote_manifest)
@@ -306,8 +358,16 @@ class MH2AssetBrowserPanel(QWidget):
         self.chk_dev_mode.setToolTip("Unlock legacy-* asset packs for testing and development")
         self.chk_dev_mode.toggled.connect(self.on_dev_mode_toggled)
         repo_row.addWidget(self.chk_dev_mode)
-
         layout.addLayout(repo_row)
+
+        # Main Side-by-Side Splitter (Left = Visual Cards Grid | Right = Inspector + Compact Actions)
+        main_splitter = QSplitter(Qt.Horizontal)
+
+        # LEFT PANE: Filter Ribbon + Search/Category + Card Grid
+        left_pane = QWidget()
+        left_lay = QVBoxLayout(left_pane)
+        left_lay.setContentsMargins(0, 0, 4, 0)
+        left_lay.setSpacing(6)
 
         ribbon = QHBoxLayout()
         self.btn_view_all = QPushButton("🗂️ All Packs")
@@ -323,9 +383,9 @@ class MH2AssetBrowserPanel(QWidget):
         ribbon.addWidget(self.btn_view_all)
         ribbon.addWidget(self.btn_view_favs)
         ribbon.addWidget(self.btn_view_cart)
-        layout.addLayout(ribbon)
-        search_row = QHBoxLayout()
+        left_lay.addLayout(ribbon)
 
+        search_row = QHBoxLayout()
         self.search_bar = QLineEdit()
         self.search_bar.setPlaceholderText("🔍 Search registry by asset name or tags...")
         self.search_bar.textChanged.connect(lambda: self.filter_browser_grid())
@@ -351,23 +411,27 @@ class MH2AssetBrowserPanel(QWidget):
         ])
         self.category_filter.currentIndexChanged.connect(lambda: self.filter_browser_grid())
         search_row.addWidget(self.category_filter, 1)
-
-        layout.addLayout(search_row)
+        left_lay.addLayout(search_row)
 
         self.grid_scroll = QScrollArea()
         self.grid_scroll.setWidgetResizable(True)
-        self.grid_scroll.setMinimumHeight(240)
+        self.grid_scroll.setMinimumWidth(320)
         self.grid_container = QWidget()
         self.grid_layout = QGridLayout(self.grid_container)
         self.grid_layout.setSpacing(6)
         self.grid_layout.setContentsMargins(4, 4, 4, 4)
         self.grid_layout.setAlignment(Qt.AlignTop | Qt.AlignLeft)
         self.grid_scroll.setWidget(self.grid_container)
-        layout.addWidget(self.grid_scroll)
-        
-        # ======================================
-        # NEW DEEP INSPECTION TAB MATRIX LAYOUT
-        # ======================================
+        left_lay.addWidget(self.grid_scroll, 1)
+
+        main_splitter.addWidget(left_pane)
+
+        # RIGHT PANE: Tall Deep Inspector Matrix + Compact 2-Column Batch Actions
+        right_pane = QWidget()
+        right_lay = QVBoxLayout(right_pane)
+        right_lay.setContentsMargins(4, 0, 0, 0)
+        right_lay.setSpacing(6)
+
         inspection_group = QGroupBox("Target Package Deep Inspector Matrix")
         inspection_group.setStyleSheet(
             "QGroupBox { margin-top: 12px; padding-top: 10px; font-weight: bold; } "
@@ -377,88 +441,217 @@ class MH2AssetBrowserPanel(QWidget):
         inspection_layout.setContentsMargins(6, 14, 6, 6)
         inspection_layout.setSpacing(4)
 
-        
         self.inspect_tabs = QTabWidget()
-        
-        # Tab A: Interactive Pan & Zoom Visual Workspace Canvas
-        self.preview_canvas = PanZoomImageViewer("Select an item card to inspect properties.\n(Wheel = Zoom • Drag = Pan • Double-Click = Reset)", min_height=180)
+        self.preview_canvas = PanZoomImageViewer(
+            "Select an item card to inspect properties.\n(Wheel = Zoom • Drag = Pan • Double-Click = Reset)",
+            min_height=240,
+        )
         self.inspect_tabs.addTab(self.preview_canvas, "🔍 Inspection Image")
 
-        
-        # Tab B: Monospace Metadata Registry Logs Stream
         self.meta_display = QTextEdit()
         self.meta_display.setReadOnly(True)
-        self.meta_display.setMinimumHeight(140)
         self.meta_display.setStyleSheet("font-family: 'Courier New', monospace; font-size: 11px;")
         self.inspect_tabs.addTab(self.meta_display, "📄 Asset Profile Logs")
 
-        # TAB C: NEW DEDICATED READ ME WORKSPACE PANEL
         self.readme_display = QTextEdit()
         self.readme_display.setReadOnly(True)
-        self.readme_display.setMinimumHeight(140)
         self.readme_display.setStyleSheet("font-family: 'Courier New', monospace; font-size: 11px; background-color: #1e1e1e; color: #ffffff;")
         self.inspect_tabs.addTab(self.readme_display, "📖 Internal Readme Guide")
-        
-        inspection_layout.addWidget(self.inspect_tabs)
-        layout.addWidget(inspection_group)
+
+        inspection_layout.addWidget(self.inspect_tabs, 1)
+        right_lay.addWidget(inspection_group, 1)
 
         self.progress_bar = QProgressBar()
         self.progress_bar.setVisible(False)
-        layout.addWidget(self.progress_bar)
-        ops_group = QGroupBox("Dedicated Batch Repository Actions")
-        ops_layout = QVBoxLayout(ops_group)
-        
-        self.btn_download = QPushButton("📥 Download Selected Data")
-        self.btn_download.setEnabled(False)
-        self.btn_download.setStyleSheet("font-weight: bold; padding: 4px;")
-        self.btn_download.clicked.connect(self.execute_download_pipeline)
-        ops_layout.addWidget(self.btn_download)
-        
-        self.btn_download_repo = QPushButton("🌐 Download All Packs in Visible Repo")
-        self.btn_download_repo.setStyleSheet("font-weight: bold; padding: 4px;")
-        self.btn_download_repo.clicked.connect(self.execute_repo_bulk_download)
-        ops_layout.addWidget(self.btn_download_repo)
-        
-        self.btn_extract = QPushButton("📦 Unpack And Sort Data Files")
-        self.btn_extract.setStyleSheet("font-weight: bold; padding: 4px;")
-        self.btn_extract.clicked.connect(self.execute_extraction_pipeline)
-        ops_layout.addWidget(self.btn_extract)
+        right_lay.addWidget(self.progress_bar)
 
-        self.chk_auto_pbr = QCheckBox("✨ Auto-Convert .mhmat to PBR on Unpack")
+        # Compact 2-Column Batch Actions Grid (no giant full-width stacked bars)
+        ops_group = QGroupBox("Batch Repository Actions")
+        ops_grid = QGridLayout(ops_group)
+        ops_grid.setContentsMargins(6, 12, 6, 6)
+        ops_grid.setSpacing(4)
+
+        self.btn_download = QPushButton("📥 Download Selected")
+        self.btn_download.setEnabled(False)
+        self.btn_download.setStyleSheet("font-weight: bold; padding: 4px 8px;")
+        self.btn_download.clicked.connect(self.execute_download_pipeline)
+        ops_grid.addWidget(self.btn_download, 0, 0)
+
+        self.btn_download_repo = QPushButton("🌐 Download All Visible")
+        self.btn_download_repo.setStyleSheet("font-weight: bold; padding: 4px 8px;")
+        self.btn_download_repo.clicked.connect(self.execute_repo_bulk_download)
+        ops_grid.addWidget(self.btn_download_repo, 0, 1)
+
+        self.btn_extract = QPushButton("📦 Unpack & Sort Files")
+        self.btn_extract.setStyleSheet("font-weight: bold; padding: 4px 8px;")
+        self.btn_extract.clicked.connect(self.execute_extraction_pipeline)
+        ops_grid.addWidget(self.btn_extract, 1, 0)
+
+        self.btn_convert_pbr = QPushButton("🎨 Convert Folder PBR...")
+        self.btn_convert_pbr.setToolTip("Batch-convert all .mhmat files inside a chosen folder to MakeHuman 2 PBR")
+        self.btn_convert_pbr.setStyleSheet("padding: 4px 8px;")
+        self.btn_convert_pbr.clicked.connect(self.execute_manual_pbr_conversion)
+        ops_grid.addWidget(self.btn_convert_pbr, 1, 1)
+
+        self.chk_auto_pbr = QCheckBox("✨ Auto-PBR on Unpack")
         self.chk_auto_pbr.setChecked(True)
         self.chk_auto_pbr.setToolTip("Automatically upgrades legacy .mhmat materials to MakeHuman 2 PBR shader when unpacking")
-        ops_layout.addWidget(self.chk_auto_pbr)
+        ops_grid.addWidget(self.chk_auto_pbr, 2, 0)
 
-        self.btn_convert_pbr = QPushButton("🎨 Convert Folder .mhmat to PBR...")
-        self.btn_convert_pbr.setToolTip("Batch-convert all .mhmat files inside a chosen folder to MakeHuman 2 PBR")
-        self.btn_convert_pbr.clicked.connect(self.execute_manual_pbr_conversion)
-        ops_layout.addWidget(self.btn_convert_pbr)
-        
-        self.btn_cleanup = QPushButton("🧹 Clear Temporary File Cache")
-        self.btn_cleanup.setStyleSheet("padding: 3px;")
+        self.btn_cleanup = QPushButton("🧹 Clear Temp Cache")
+        self.btn_cleanup.setStyleSheet("padding: 4px 8px;")
         self.btn_cleanup.clicked.connect(self.execute_cleanup_pipeline)
-        ops_layout.addWidget(self.btn_cleanup)
-        layout.addWidget(ops_group)
+        ops_grid.addWidget(self.btn_cleanup, 2, 1)
+
+        right_lay.addWidget(ops_group)
+        main_splitter.addWidget(right_pane)
+
+        # Reflow card columns dynamically when user drags the splitter handle
+        main_splitter.splitterMoved.connect(lambda _pos, _idx: self.relayout_browser_grid())
+        main_splitter.setSizes([500, 580])
+        layout.addWidget(main_splitter, 1)
 
         self.fetch_remote_manifest()
 
     def async_pull_thumbnail(self, url, dest_path, card_widget):
-        class QuickThumbWorker(QThread):
-            done = Signal(bool)
-            def run(self):
-                try:
-                    req = urllib.request.Request(url, headers={"User-Agent": "MH2_Archive_Downloader/3.2"})
-                    with safe_urlopen(req, timeout=15) as response:
-                        with open(dest_path, "wb") as f:
-                            f.write(response.read())
-                    self.done.emit(True)
-                except Exception:
-                    self.done.emit(False)
-        worker = QuickThumbWorker(self)
-        worker.done.connect(lambda success: card_widget.refresh_thumbnail_preview() if success else None)
+        def _on_thumb_finished(success):
+            if success and os.path.exists(dest_path):
+                card_widget.refresh_thumbnail_preview()
+                if self.selected_card == card_widget:
+                    pix = QPixmap(dest_path)
+                    if not pix.isNull():
+                        self.preview_canvas.setPixmap(pix)
+            else:
+                card_widget.thumb_label.setText("📦 No Local Preview\n[Ready to Sync]")
+                card_widget.thumb_label.setStyleSheet(
+                    "background-color: rgba(0, 0, 0, 40); color: #888888; font-size: 9px; border: 1px dashed #444444; border-radius: 2px;"
+                )
+                if self.selected_card == card_widget:
+                    self.preview_canvas.clear()
+                    self.preview_canvas.setText("📦 Pack Staged\n[No Preview Image Available]")
+
+        worker = QuickThumbWorker(url, dest_path, self)
+        worker.done.connect(_on_thumb_finished)
         self._thumb_threads.append(worker)
-        worker.finished.connect(lambda: self._thumb_threads.remove(worker) if worker in self._thumb_threads else None)
+        worker.finished.connect(lambda w=worker: self._thumb_threads.remove(w) if w in self._thumb_threads else None)
         worker.start()
+
+    def highlight_asset(self, asset_card):
+        self.selected_card = asset_card
+        if hasattr(self, 'inspect_tabs'):
+            self.inspect_tabs.setCurrentIndex(0)
+
+        env = self.mh_glob.env
+        cache_dir = os.path.normpath(os.path.join(env.path_userdata, "downloads", env.basename, "render"))
+
+        raw_url, raw_bname = asset_card._build_thumb_url_and_name()
+
+        clean_key_base = asset_card.key
+        for pref in ("hm08-", "common-", "fantasy-", "mh2bot-", "legacy-"):
+            if clean_key_base.lower().startswith(pref):
+                clean_key_base = clean_key_base[len(pref):]
+                break
+        clean_key_base = (
+            clean_key_base.replace(".zip", "")
+            .replace("_unzip", "")
+            .replace("_Kit", "")
+            .replace("_kit", "")
+            .lower()
+        )
+        if clean_key_base.startswith("pd_"):
+            clean_key_base = clean_key_base[3:]
+        if "wonder_woman" in clean_key_base:
+            clean_key_base = "ww_kit"
+        if "poison_ivy" in clean_key_base:
+            clean_key_base = "pduck_ivy"
+
+        possible_names = []
+        if raw_bname:
+            possible_names.append(f"{asset_card.key}__{raw_bname}")
+            possible_names.append(raw_bname)
+        possible_names.extend([
+            asset_card.key + ".thumb",
+            asset_card.key + ".png",
+            f"{clean_key_base}.thumb",
+            f"{clean_key_base}.png",
+            f"{clean_key_base}_demo.png",
+        ])
+
+        local_full_res_path = None
+        for name in possible_names:
+            p1 = os.path.normpath(os.path.join(cache_dir, name))
+            if os.path.exists(p1) and os.path.getsize(p1) > 0:
+                local_full_res_path = p1
+                break
+            p2 = os.path.normpath(os.path.join(self.local_install_destination, name))
+            if os.path.exists(p2) and os.path.getsize(p2) > 0:
+                local_full_res_path = p2
+                break
+
+        high_res_pixmap = QPixmap(local_full_res_path) if local_full_res_path else QPixmap()
+        if not high_res_pixmap.isNull():
+            self.preview_canvas.setPixmap(high_res_pixmap)
+            if max(high_res_pixmap.width(), high_res_pixmap.height()) <= 160 and raw_url and raw_bname:
+                full_target = os.path.normpath(os.path.join(cache_dir, f"{asset_card.key}__{raw_bname}"))
+                if local_full_res_path != full_target:
+                    self.async_pull_thumbnail(raw_url, full_target, asset_card)
+        elif raw_url and raw_bname:
+            self.preview_canvas.clear()
+            self.preview_canvas.setText("🔄 Fetching Full-Resolution Preview...")
+            full_target = os.path.normpath(os.path.join(cache_dir, f"{asset_card.key}__{raw_bname}"))
+            self.async_pull_thumbnail(raw_url, full_target, asset_card)
+        else:
+            self.preview_canvas.clear()
+            self.preview_canvas.setText("📦 Pack Staged\n[No Preview Cache discovered]")
+
+        target_zip_file = os.path.normpath(os.path.join(self.local_install_destination, asset_card.key if asset_card.key.endswith(".zip") else f"{asset_card.key}.zip"))
+        disk_status = "🟢 [STAGED & READY TO UNPACK]" if os.path.exists(target_zip_file) else "❌ [NOT DOWNLOADED YET]"
+
+        readme_content = ""
+        if os.path.exists(target_zip_file):
+            try:
+                with zipfile.ZipFile(target_zip_file, 'r') as arch:
+                    doc_files = [f for f in arch.namelist() if any(k in f.lower() for k in ["readme", "read_me", ".txt", ".md"])]
+                    if doc_files:
+                        doc_files.sort(key=lambda x: 0 if "readme" in x.lower() else 1)
+                        first_doc = next(iter(doc_files))
+                        with arch.open(first_doc) as f:
+                            readme_content = f.read().decode('utf-8', errors='ignore')
+            except Exception as e:
+                readme_content = f"[Documentation Extraction Failure]: {str(e)}"
+        else:
+            readme_content = "⚠️ README documentation will become readable inside this tab immediately after downloading this asset package to your local storage drive."
+
+        self.readme_display.setText(readme_content)
+
+        if asset_card.mode == "PACK_MODE":
+            pack_info = asset_card.data
+            metadata_text = (
+                f"== PACKAGE IDENTITY ARCHIVE ==\n"
+                f"TARGET PACK: {asset_card.key}\n"
+                f"STATUS:      {disk_status}\n"
+                f"DESCRIPTION: {pack_info.get('descr', 'No description listed.')}\n"
+                f"FILE SIZE:   {pack_info.get('size', 'Unknown')} MB\n"
+                f"MANIFEST REPO TYPES: {pack_info.get('type', 'Standard Variant')}\n"
+                f"CACHE PATH:  {target_zip_file}"
+            )
+        else:
+            metadata_text = (
+                f"== INDIVIDUAL ASSET LOGS ==\n"
+                f"ID INDEX:    {str(asset_card.data.get('id', asset_card.key))}\n"
+                f"TITLE:       {asset_card.data.get('title', 'Generic Bundle')}\n"
+                f"STATUS:      {disk_status}\n"
+                f"FILE COUNT:  {len(asset_card.data.get('files', []))}\n"
+                f"ROUTING:     Staging Stream active"
+            )
+        self.meta_display.setText(metadata_text)
+
+        if len(self.download_cart) > 0:
+            self.btn_download.setText(f"📥 Download All in Cart ({len(self.download_cart)} Items)")
+        else:
+            self.btn_download.setText(f"📥 Download Highlighted: {asset_card.key}")
+
+        self.btn_download.setEnabled(True)
 
     def execute_manual_pbr_conversion(self):
         from PySide6.QtWidgets import QFileDialog
@@ -513,13 +706,13 @@ class MH2AssetBrowserPanel(QWidget):
     def fetch_remote_manifest(self):
         QApplication.setOverrideCursor(Qt.WaitCursor)
         self.selected_card = None
-        
+
         if hasattr(self, 'preview_canvas') and self.preview_canvas:
             self.preview_canvas.clear()
             self.preview_canvas.setText("Select an item card to inspect properties.")
         if hasattr(self, 'meta_display') and self.meta_display:
             self.meta_display.clear()
-            
+
         while self.grid_layout.count():
             item = self.grid_layout.takeAt(0)
             if item.widget():
@@ -533,25 +726,26 @@ class MH2AssetBrowserPanel(QWidget):
             allowprefix = ["common", "legacy", self.mh_glob.env.basename]
             if self.mh_glob.env.basename in ("fantasy", "mh2bot"):
                 allowprefix.append("hm08")
-               
+
         if parentmesh:
             allowprefix.append(parentmesh)
-                
+
         active_repo = self.repo_dropdown.currentText()
         repo_path = self.repositories.get(active_repo, "Makehuman-2/MH2_Asset_Repository_CC-By").strip()
-        
+        raw_host = ".".join(["raw", "githubusercontent", "com"])
+
         if repo_path.startswith("http"):
             manifest_url = repo_path
         else:
-            manifest_url = f"https://raw.githubusercontent.com/{repo_path}/main/community_packs.json".replace(" ", "")
-        
+            manifest_url = f"https://{raw_host}/{repo_path}/main/community_packs.json".replace(" ", "")
+
         try:
             req = urllib.request.Request(manifest_url, headers={"User-Agent": "Mozilla/5.0"})
             with safe_urlopen(req, timeout=10) as response:
                 self.manifest_data = json.loads(response.read().decode('utf-8'))
             columns_limit = 2
             row, col = 0, 0
-            
+
             if "packs" in self.manifest_data:
                 packs = self.manifest_data.get("packs", {})
                 for pack_key, pack_info in packs.items():
@@ -560,19 +754,22 @@ class MH2AssetBrowserPanel(QWidget):
                         self.grid_layout.addWidget(card, row, col)
                         col += 1
                         if col >= columns_limit:
-                            col = 0; row += 1
+                            col = 0
+                            row += 1
                         continue
- 
+
                     parts = pack_key.split("-")
-                    pack_prefixes = [p.strip() for p in parts[0].split(",")]
+                    first_part = next(iter(parts))
+                    pack_prefixes = [p.strip() for p in first_part.split(",")]
                     if not any(p in allowprefix for p in pack_prefixes):
                         continue
-                        
+
                     card = MH2AssetCard(pack_key, pack_info, "PACK_MODE", self)
                     self.grid_layout.addWidget(card, row, col)
                     col += 1
                     if col >= columns_limit:
-                        col = 0; row += 1
+                        col = 0
+                        row += 1
             if "assets" in self.manifest_data:
                 assets = self.manifest_data.get("assets", [])
                 for index, asset_data in enumerate(assets):
@@ -581,19 +778,18 @@ class MH2AssetBrowserPanel(QWidget):
                     self.grid_layout.addWidget(card, row, col)
                     col += 1
                     if col >= columns_limit:
-                        col = 0; row += 1
+                        col = 0
+                        row += 1
             self.filter_browser_grid()
         except Exception as e:
             if hasattr(self, 'meta_display') and self.meta_display is not None:
                 self.meta_display.setText(f"Manifest synchronization failure: {str(e)}\nTarget: {manifest_url}")
-            
+
         self.sync_cart_label_counters()
         QApplication.restoreOverrideCursor()
 
-
     def on_dev_mode_toggled(self, checked):
         if not checked:
-            # Automatically remove any legacy-* packs from the cart if Dev Mode is turned off
             self.download_cart = [k for k in self.download_cart if not str(k).lower().startswith("legacy-")]
             self.sync_cart_label_counters()
         self.filter_browser_grid()
@@ -624,7 +820,6 @@ class MH2AssetBrowserPanel(QWidget):
         for i in range(self.grid_layout.count()):
             card = self.grid_layout.itemAt(i).widget()
             if isinstance(card, MH2AssetCard):
-                # Hide legacy-* packs unless Dev Mode is enabled
                 if str(card.key).lower().startswith("legacy-") and not dev_mode:
                     card.hide()
                     continue
@@ -636,7 +831,6 @@ class MH2AssetBrowserPanel(QWidget):
                     card.hide()
                     continue
 
-                # Category filter check
                 if target_slugs:
                     raw_type = card.data.get("type", "")
                     if isinstance(raw_type, list):
@@ -644,7 +838,6 @@ class MH2AssetBrowserPanel(QWidget):
                     else:
                         card_types = {t.strip().lower() for t in str(raw_type).split(",") if t.strip()}
 
-                    # Also check key/description fallback if manifest "type" is missing
                     fallback_text = f"{card.key} {card.data.get('descr', '')} {card.data.get('description', '')}".lower()
                     matches_type = bool(card_types & target_slugs) or (not card_types and any(s in fallback_text for s in target_slugs))
                     if not matches_type:
@@ -661,9 +854,7 @@ class MH2AssetBrowserPanel(QWidget):
 
         self.relayout_browser_grid()
 
-
     def relayout_browser_grid(self):
-        """Reflows visible asset cards dynamically to fit the current viewport width."""
         if not hasattr(self, 'grid_scroll') or not hasattr(self, 'grid_layout'):
             return
 
@@ -675,7 +866,6 @@ class MH2AssetBrowserPanel(QWidget):
 
         columns_limit = max(1, (usable_w + spacing) // (card_w + spacing))
 
-        # Collect all card widgets currently in the layout
         cards = []
         while self.grid_layout.count():
             item = self.grid_layout.takeAt(0)
@@ -683,7 +873,6 @@ class MH2AssetBrowserPanel(QWidget):
             if isinstance(w, MH2AssetCard):
                 cards.append(w)
 
-        # Re-insert only visible cards cleanly left-to-right across available columns
         row, col = 0, 0
         for card in cards:
             if card.isHidden():
@@ -698,104 +887,6 @@ class MH2AssetBrowserPanel(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.relayout_browser_grid()
-
-
-    def highlight_asset(self, asset_card):
-        self.selected_card = asset_card
-        if hasattr(self, 'inspect_tabs'):
-            self.inspect_tabs.setCurrentIndex(0)
-            
-        env = self.mh_glob.env
-        clean_key_base = asset_card.key.replace(".zip", "").replace("_unzip", "").replace("_Kit", "").replace("_kit", "").lower()
-        if clean_key_base.startswith("pd_"): 
-            clean_key_base = clean_key_base[3:]
-        if "wonder_woman" in clean_key_base: 
-            clean_key_base = "ww_kit"
-        if "poison_ivy" in clean_key_base: 
-            clean_key_base = "pduck_ivy"
-
-        possible_names = [
-            asset_card.key + ".thumb", 
-            asset_card.key + ".png", 
-            f"{clean_key_base}_demo.png", 
-            f"{clean_key_base}.thumb"
-        ]
-        manifest_thumb = asset_card.data.get("thumb", "").strip()
-        if manifest_thumb:
-            possible_names.insert(0, os.path.basename(manifest_thumb))
-
-        cache_dir = os.path.normpath(os.path.join(env.path_userdata, "downloads", env.basename, "render"))
-        
-        local_full_res_path = None
-        for name in possible_names:
-            p1 = os.path.normpath(os.path.join(cache_dir, name))
-            if os.path.exists(p1) and os.path.getsize(p1) > 0:
-                local_full_res_path = p1
-                break
-            p2 = os.path.normpath(os.path.join(self.local_install_destination, name))
-            if os.path.exists(p2) and os.path.getsize(p2) > 0:
-                local_full_res_path = p2
-                break
-
-        if local_full_res_path and os.path.exists(local_full_res_path):
-            high_res_pixmap = QPixmap(local_full_res_path)
-        else:
-            high_res_pixmap = asset_card.thumb_label.pixmap()
-
-        if high_res_pixmap and not high_res_pixmap.isNull():
-            self.preview_canvas.setPixmap(high_res_pixmap)
-
-        else:
-            self.preview_canvas.clear()
-            self.preview_canvas.setText("📦 Pack Staged\n[No Preview Cache discovered]")
-
-        target_zip_file = os.path.normpath(os.path.join(self.local_install_destination, asset_card.key if asset_card.key.endswith(".zip") else f"{asset_card.key}.zip"))
-        disk_status = "🟢 [STAGED & READY TO UNPACK]" if os.path.exists(target_zip_file) else "❌ [NOT DOWNLOADED YET]"
-            
-        readme_content = ""
-        if os.path.exists(target_zip_file):
-            try:
-                with zipfile.ZipFile(target_zip_file, 'r') as arch:
-                    doc_files = [f for f in arch.namelist() if any(k in f.lower() for k in ["readme", "read_me", ".txt", ".md"])]
-                    if doc_files:
-                        doc_files.sort(key=lambda x: 0 if "readme" in x.lower() else 1)
-                        with arch.open(doc_files[0]) as f:
-                            readme_content = f.read().decode('utf-8', errors='ignore')
-            except Exception as e:
-                readme_content = f"[Documentation Extraction Failure]: {str(e)}"
-        else:
-            readme_content = "⚠️ README documentation will become readable inside this tab immediately after downloading this asset package to your local storage drive."
-
-        self.readme_display.setText(readme_content)
-
-        if asset_card.mode == "PACK_MODE":
-            pack_info = asset_card.data
-            metadata_text = (
-                f"== PACKAGE IDENTITY ARCHIVE ==\n"
-                f"TARGET PACK: {asset_card.key}\n"
-                f"STATUS:      {disk_status}\n"
-                f"DESCRIPTION: {pack_info.get('descr', 'No description listed.')}\n"
-                f"FILE SIZE:   {pack_info.get('size', 'Unknown')} MB\n"
-                f"MANIFEST REPO TYPES: {pack_info.get('type', 'Standard Variant')}\n"
-                f"CACHE PATH:  {target_zip_file}"
-            )
-        else:
-            metadata_text = (
-                f"== INDIVIDUAL ASSET LOGS ==\n"
-                f"ID INDEX:    {str(asset_card.data.get('id', asset_card.key))}\n"
-                f"TITLE:       {asset_card.data.get('title', 'Generic Bundle')}\n"
-                f"STATUS:      {disk_status}\n"
-                f"FILE COUNT:  {len(asset_card.data.get('files', []))}\n"
-                f"ROUTING:     Staging Stream active"
-            )
-        self.meta_display.setText(metadata_text)
-        
-        if len(self.download_cart) > 0:
-            self.btn_download.setText(f"📥 Download All in Cart ({len(self.download_cart)} Items)")
-        else:
-            self.btn_download.setText(f"📥 Download Highlighted: {asset_card.key}")
-            
-        self.btn_download.setEnabled(True)
 
     def execute_download_pipeline(self):
         if self.active_batch_processing_queue:
@@ -815,11 +906,13 @@ class MH2AssetBrowserPanel(QWidget):
         if not self.active_batch_processing_queue:
             QMessageBox.information(self, "No Item Selected", "Please select an available asset card or enable Dev Mode for legacy packs.")
             return
-            
+
         self.btn_download.setEnabled(False)
         self.progress_bar.setValue(0)
         self.progress_bar.setVisible(True)
         self.process_next_queue_element()
+
+
 
     def process_next_queue_element(self):
 

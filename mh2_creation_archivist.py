@@ -31,6 +31,7 @@ inject_standalone_mh2_shims()
 from mh2_studio_suite import MH2UnifiedStudioWidget
 from mh2_vault_downloader import _fetch_bytes
 from theme import MH2ThemeManager, ThemeSelectorBar
+from uv_preview_dialog import show_uv_preview
 
 
 class _StandaloneEnv:
@@ -216,19 +217,60 @@ class MH2StandaloneWindow(_StandaloneMainWindow):
         self.theme_mgr.apply()
 
         from PySide6.QtWidgets import QMenu
-        btn_credits = QPushButton("Credits & License ▾")
+
+        btn_credits = QPushButton("Credits, License & Links ▾")
         credits_menu = QMenu(btn_credits)
         credits_menu.addAction("About & Studio Credits...", self._show_credits_dialog)
         credits_menu.addSeparator()
-        agpl_url = "https://" + "/".join(["github.com", "Makehuman-2", "MH2_Asset_repository_AGPL", "blob", "main", "LICENSE"])
-        agpl_repo_url = "https://" + "/".join(["github.com", "Makehuman-2", "MH2_Asset_repository_AGPL"])
-        credits_menu.addAction("View AGPL-3.0 License (GitHub)", lambda: open_external_link(agpl_url))
-        credits_menu.addAction("MH2 AGPL Asset Repository", lambda: open_external_link(agpl_repo_url))
+
+        gh_base = "https://" + "github.com/Makehuman-2"
+        agpl_license_url = f"{gh_base}/MH2_Asset_repository_AGPL/blob/main/LICENSE"
+
+        # Release Download Links
+        credits_menu.addAction(
+            "Archives: CC0 Releases",
+            lambda: open_external_link(f"{gh_base}/MH2_Asset_Repository_CCO/releases/tag/CC0"),
+        )
+        credits_menu.addAction(
+            "Archives: CC-BY Releases",
+            lambda: open_external_link(f"{gh_base}/MH2_Asset_Repository_CC-By/releases/tag/CC-by"),
+        )
+        credits_menu.addAction(
+            "Archives: AGPL Releases",
+            lambda: open_external_link(f"{gh_base}/MH2_Asset_repository_AGPL/releases/tag/AGPL"),
+        )
+        credits_menu.addSeparator()
+        credits_menu.addAction(
+            "General / Blender: CC0 Releases",
+            lambda: open_external_link(f"{gh_base}/MH2_Asset_Repository_General/releases/tag/CC0"),
+        )
+        credits_menu.addAction(
+            "General / Blender: CC-BY Releases",
+            lambda: open_external_link(f"{gh_base}/MH2_Asset_Repository_General/releases/tag/CC-by"),
+        )
+        credits_menu.addAction(
+            "Creator Portal: 2026 Contributions",
+            lambda: open_external_link(f"{gh_base}/MH2_Creator_Portal/releases/tag/cc-by"),
+        )
+        credits_menu.addSeparator()
+        credits_menu.addAction(
+            "View AGPL-3.0 License (GitHub)",
+            lambda: open_external_link(agpl_license_url),
+        )
+
         btn_credits.setMenu(credits_menu)
         top_bar.addWidget(btn_credits)
 
     def _show_credits_dialog(self):
-        agpl_link = "https://" + "/".join(["github.com", "Makehuman-2", "MH2_Asset_repository_AGPL", "blob", "main", "LICENSE"])
+        gh_base = "https://" + "github.com/Makehuman-2"
+        agpl_link = f"{gh_base}/MH2_Asset_repository_AGPL/blob/main/LICENSE"
+        cc0_rel = f"{gh_base}/MH2_Asset_Repository_CCO/releases/tag/CC0"
+        ccby_rel = f"{gh_base}/MH2_Asset_Repository_CC-By/releases/tag/CC-by"
+        agpl_rel = f"{gh_base}/MH2_Asset_repository_AGPL/releases/tag/AGPL"
+        gen_cc0_rel = f"{gh_base}/MH2_Asset_Repository_General/releases/tag/CC0"
+        gen_ccby_rel = f"{gh_base}/MH2_Asset_Repository_General/releases/tag/CC-by"
+        portal_rel = f"{gh_base}/MH2_Creator_Portal/releases/tag/cc-by"
+
         QMessageBox.information(
             self,
             "MakeHuman 2 — Creation Archivist Credits & License",
@@ -236,9 +278,17 @@ class MH2StandaloneWindow(_StandaloneMainWindow):
             "<p><b>Lead Architecture, UI Theme &amp; Tools:</b> Elvaerwyn_MH2 (Licentyius)</p>"
             "<p><b>MakeHuman 2 Core &amp; Material Architecture:</b> black-punkduck &amp; MakeHuman 2 Team</p>"
             "<p><b>Community Asset Archives:</b> MakeHuman Community Contributors (CC0, CC-BY, AGPL-3.0)</p>"
+            "<p><b>Official Release Repositories:</b><br>"
+            f"&bull; <a href='{cc0_rel}' style='color:#f69038;'>MH2 Asset Repository — CC0</a><br>"
+            f"&bull; <a href='{ccby_rel}' style='color:#f69038;'>MH2 Asset Repository — CC-BY</a><br>"
+            f"&bull; <a href='{agpl_rel}' style='color:#f69038;'>MH2 Asset Repository — AGPL</a><br>"
+            f"&bull; <a href='{gen_cc0_rel}' style='color:#f69038;'>MH2 General &amp; Blender — CC0</a><br>"
+            f"&bull; <a href='{gen_ccby_rel}' style='color:#f69038;'>MH2 General &amp; Blender — CC-BY</a><br>"
+            f"&bull; <a href='{portal_rel}' style='color:#f69038;'>MH2 Creator Portal (2026 Contributions)</a></p>"
             f"<p><b>Software License:</b> GNU AGPL-3.0<br>"
-            f"<a href='{agpl_link}' style='color:#f69038;'>{agpl_link}</a></p>"
+            f"<a href='{agpl_link}' style='color:#f69038;'>{agpl_link}</a></p>",
         )
+
 
     def _on_mesh_changed(self, mesh_name):
         if mesh_name == "Custom Mesh...":

@@ -73,6 +73,32 @@ class MH2UnifiedStudioWidget(QWidget):
 
         def _highlight_with_3d(card):
             orig_highlight(card)
+
+            non_mesh_types = {
+                "target", "targets", "model", "models", "skin", "skins",
+                "material", "materials", "pose", "poses", "expression",
+                "expressions", "rig", "rigs", "animation", "animations",
+                "theme", "themes", "skybox", "floor"
+            }
+            raw_type = card.data.get("type", "")
+            if isinstance(raw_type, list):
+                card_types = {str(t).strip().lower() for t in raw_type if str(t).strip()}
+            else:
+                card_types = {t.strip().lower() for t in str(raw_type).split(",") if t.strip()}
+
+            is_non_mesh = bool(card_types) and card_types.issubset(non_mesh_types)
+            tab_idx = self.archive_panel.inspect_tabs.indexOf(self.archive_3d)
+
+            if is_non_mesh:
+                self.archive_3d._clear_meshes("3D preview not applicable for this pack type.")
+                self.archive_panel.inspect_tabs.setCurrentIndex(0)
+                if tab_idx >= 0:
+                    self.archive_panel.inspect_tabs.setTabVisible(tab_idx, False)
+                return
+
+            if tab_idx >= 0:
+                self.archive_panel.inspect_tabs.setTabVisible(tab_idx, True)
+
             zname = card.key if card.key.endswith(".zip") else f"{card.key}.zip"
             zpath = os.path.join(self.archive_panel.local_install_destination, zname)
             if os.path.exists(zpath):
@@ -81,10 +107,12 @@ class MH2UnifiedStudioWidget(QWidget):
 
             # Stream the remote GitHub .zip directly into memory for instant 3D preview
             repo_path = self.archive_panel.get_current_repo_path()
-            zip_url = card.data.get("url") or f"https://raw.githubusercontent.com/{repo_path}/main/{zname}"
+            raw_host = ".".join(["raw", "githubusercontent", "com"])
+            zip_url = card.data.get("url") or f"https://{raw_host}/{repo_path}/main/{zname}"
             self.archive_3d.load_from_url(zip_url, label=zname)
 
         self.archive_panel.highlight_asset = _highlight_with_3d
+
         self.tabs.addTab(self.archive_panel, "Community Archive")
 
 
