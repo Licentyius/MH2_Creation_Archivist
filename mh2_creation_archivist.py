@@ -32,6 +32,7 @@ from mh2_studio_suite import MH2UnifiedStudioWidget
 from mh2_vault_downloader import _fetch_bytes
 from theme import MH2ThemeManager, ThemeSelectorBar
 from uv_preview_dialog import show_uv_preview
+from mh2_language import MH2LanguageManager, LanguageSelectorBar
 
 
 class _StandaloneEnv:
@@ -215,6 +216,11 @@ class MH2StandaloneWindow(_StandaloneMainWindow):
         self.theme_bar = ThemeSelectorBar(self.theme_mgr)
         top_bar.addWidget(self.theme_bar)
         self.theme_mgr.apply()
+
+        self.lang_mgr = MH2LanguageManager(self)
+        self.lang_bar = LanguageSelectorBar(self.lang_mgr)
+        top_bar.addWidget(self.lang_bar)
+        self.lang_mgr.apply()
 
         from PySide6.QtWidgets import QMenu
 

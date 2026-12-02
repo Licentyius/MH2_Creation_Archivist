@@ -1,5 +1,5 @@
 """
-MakeHuman 2 Creator Material_maker V1 by Elvaerwyn_MH2 2026
+MakeHuman 2 Creator Material_maker V1.1 by Elvaerwyn_MH2 2026
 Adds material creation/exporting options to studio from the MH2 system established by Punk and Elv
 """
 
@@ -351,8 +351,8 @@ class MH2MaterialMakerTab(QWidget):
         root.setContentsMargins(6, 6, 6, 6)
         root.setSpacing(6)
 
-        # Top Action & Import/Export Bar
-        bar = QHBoxLayout()
+        # Row 1: Import, Sync, PBR Upgrade & PBR Map Generators
+        bar1 = QHBoxLayout()
         btn_import = QPushButton("Import .mhmat...")
         btn_import.clicked.connect(self._import_mhmat)
         btn_sync = QPushButton("Sync MH2 Materials")
@@ -361,6 +361,20 @@ class MH2MaterialMakerTab(QWidget):
         btn_pbr = QPushButton("Upgrade to PBR")
         btn_pbr.setToolTip("Convert legacy Phong material to MakeHuman 2 PBR shader")
         btn_pbr.clicked.connect(self._upgrade_pbr_clicked)
+        btn_gen_norm = QPushButton("Generate Normal Map")
+        btn_gen_norm.setToolTip("Generate a tangent-space normal map PNG from the loaded Diffuse texture")
+        btn_gen_norm.clicked.connect(self._generate_normal_clicked)
+        btn_gen_pbr_set = QPushButton("Generate PBR Maps")
+        btn_gen_pbr_set.setToolTip("Generate Normal, Ambient Occlusion (AO), and Metallic/Roughness maps from Diffuse")
+        btn_gen_pbr_set.clicked.connect(self._generate_pbr_set_clicked)
+
+        for b in (btn_import, btn_sync, btn_pbr, btn_gen_norm, btn_gen_pbr_set):
+            bar1.addWidget(b)
+        bar1.addStretch()
+        root.addLayout(bar1)
+
+        # Row 2: Save & Multi-Engine Exporters
+        bar2 = QHBoxLayout()
         btn_save = QPushButton("Save .mhmat...")
         btn_save.setStyleSheet("font-weight: bold;")
         btn_save.clicked.connect(self._save_mhmat_clicked)
@@ -371,12 +385,12 @@ class MH2MaterialMakerTab(QWidget):
         btn_mtl = QPushButton("Export .MTL")
         btn_mtl.clicked.connect(self._export_mtl_clicked)
 
-        for b in (btn_import, btn_sync, btn_pbr, btn_save, btn_blender, btn_unreal, btn_mtl):
-            bar.addWidget(b)
-        bar.addStretch()
-        root.addLayout(bar)
-        self._build_columns(root)
+        for b in (btn_save, btn_blender, btn_unreal, btn_mtl):
+            bar2.addWidget(b)
+        bar2.addStretch()
+        root.addLayout(bar2)
 
+        self._build_columns(root)
 
     def _build_columns(self, root):
         splitter = QSplitter(Qt.Horizontal)
@@ -490,6 +504,7 @@ class MH2MaterialMakerTab(QWidget):
 
         splitter.setSizes([240, 460, 360])
         root.addWidget(splitter, 1)
+
     def sync_materials_from_disk(self):
         """Scans active MH2 data directory for all .mhmat files."""
         self.mat_list.clear()
@@ -552,6 +567,7 @@ class MH2MaterialMakerTab(QWidget):
         setattr(self.mat, attr, fv)
         lw.setText(f"{lbl}: {fv:.2f}")
         self._refresh_3d()
+
     def _pick_preview_obj(self):
         path, _ = QFileDialog.getOpenFileName(
             self, "Select Preview .OBJ Mesh", self.mh_glob.env.path_userdata, "Wavefront OBJ (*.obj)"
@@ -593,6 +609,65 @@ class MH2MaterialMakerTab(QWidget):
         self.mat.upgrade_to_pbr()
         self._sync_ui_from_model()
         QMessageBox.information(self, "PBR Upgraded", "Material upgraded to MakeHuman 2 PBR shader!")
+
+    def _generate_normal_clicked(self):
+     from auto_mhmat_fixer2 import generate_normal_map_from_diffuse
+
+     diff_path = self.mat.textures.get("diffuseTexture", "")
+     if not diff_path or not os.path.isfile(diff_path):
+         QMessageBox.warning(self, "No Diffuse Map", "Please load a Base Color / Diffuse texture first.")
+         return
+
+     strength = max(0.5, float(self.mat.normalmapIntensity) * 2.2)
+     out_norm = generate_normal_map_from_diffuse(diff_path, strength=strength)
+     if out_norm:
+         self.mat.textures["normalmapTexture"] = out_norm
+         self._sync_ui_from_model()
+         self._refresh_3d()
+         QMessageBox.information(self, "Normal Map Generated", f"Created & assigned normal map:\n{out_norm}")
+     else:
+         QMessageBox.warning(self, "Generation Failed", "Could not generate normal map from the diffuse image.")
+
+    def _generate_pbr_set_clicked(self):
+     from auto_mhmat_fixer2 import generate_normal_map_from_diffuse, generate_ao_and_roughness_from_diffuse
+
+     diff_path = self.mat.textures.get("diffuseTexture", "")
+     if not diff_path or not os.path.isfile(diff_path):
+         QMessageBox.warning(self, "No Diffuse Map", "Please load a Base Color / Diffuse texture first.")
+         return
+
+     strength = max(0.5, float(self.mat.normalmapIntensity) * 2.2)
+     out_norm = generate_normal_map_from_diffuse(diff_path, strength=strength)
+     out_ao, out_mr = generate_ao_and_roughness_from_diffuse(
+         diff_path,
+         base_roughness=float(self.mat.roughnessFactor),
+         base_metallic=float(self.mat.metallicFactor),
+     )
+
+     created = []
+     if out_norm:
+         self.mat.textures["normalmapTexture"] = out_norm
+         created.append(os.path.basename(out_norm))
+     if out_ao:
+         self.mat.textures["aomapTexture"] = out_ao
+         self.mat.ambientColor = [1.0, 1.0, 1.0]
+         created.append(os.path.basename(out_ao))
+     if out_mr:
+         self.mat.textures["metallicRoughnessTexture"] = out_mr
+         created.append(os.path.basename(out_mr))
+
+     self.mat.shader = "pbr"
+     self._sync_ui_from_model()
+     self._refresh_3d()
+
+     if created:
+         QMessageBox.information(
+             self,
+             "PBR Texture Set Generated",
+             "Created & assigned PBR maps:\n• " + "\n• ".join(created),
+         )
+     else:
+         QMessageBox.warning(self, "Generation Failed", "Could not generate PBR maps from the diffuse image.")
 
     def _save_mhmat_clicked(self):
         default_dir = self.mat.mhmat_dir or self.mh_glob.env.path_userdata
