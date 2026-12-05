@@ -96,7 +96,7 @@ class AssetDownloadWorker(QThread):
                 self.log_signal.emit(f"Downloading: {os.path.basename(clean_rel_path)}")
 
                 if clean_rel_path.startswith("http"):
-                    source_url = clean_rel_path
+                    source_url = clean_rel_path.replace(" ", "%20")
                 elif "releases/download/" in clean_rel_path:
                     source_url = f"https://{gh_host}/{clean_rel_path}".replace(" ", "%20")
                 else:
@@ -626,15 +626,48 @@ class MH2AssetBrowserPanel(QWidget):
 
         if asset_card.mode == "PACK_MODE":
             pack_info = asset_card.data
+            active_repo_label = self.repo_dropdown.currentText()
+            default_license = "Not specified"
+            if "CC-By" in active_repo_label or "BY" in active_repo_label:
+                default_license = "CC-BY (Repo Default)"
+            elif "CCO" in active_repo_label or "0" in active_repo_label:
+                default_license = "CC0 (Repo Default)"
+            elif "AGPL" in active_repo_label:
+                default_license = "AGPL (Repo Default)"
+
+            descr = str(pack_info.get("descr", "No description listed.")).strip()
+            author = str(pack_info.get("author", "Not specified")).strip()
+            license_val = str(pack_info.get("license", default_license)).strip()
+            base_mesh = str(pack_info.get("base", "hm08")).strip()
+            pack_type = str(pack_info.get("type", "Standard Variant")).strip()
+            size_val = str(pack_info.get("size", "Unknown")).strip()
+            url_val = str(pack_info.get("url", "None")).strip()
+            thumb_val = str(pack_info.get("thumb", "None")).strip()
+
+            known_keys = {"descr", "author", "license", "base", "type", "size", "url", "thumb"}
+            extra_lines = [
+                f"{str(k).upper()}: {str(v).strip()}"
+                for k, v in pack_info.items()
+                if k not in known_keys
+            ]
+            extra_block = ("\n" + "\n".join(extra_lines)) if extra_lines else ""
+
             metadata_text = (
                 f"== PACKAGE IDENTITY ARCHIVE ==\n"
-                f"TARGET PACK: {asset_card.key}\n"
-                f"STATUS:      {disk_status}\n"
-                f"DESCRIPTION: {pack_info.get('descr', 'No description listed.')}\n"
-                f"FILE SIZE:   {pack_info.get('size', 'Unknown')} MB\n"
-                f"MANIFEST REPO TYPES: {pack_info.get('type', 'Standard Variant')}\n"
-                f"CACHE PATH:  {target_zip_file}"
+                f"TARGET PACK:         {asset_card.key}\n"
+                f"STATUS:              {disk_status}\n"
+                f"DESCRIPTION:         {descr}\n"
+                f"AUTHOR:              {author}\n"
+                f"LICENSE:             {license_val}\n"
+                f"BASE MESH:           {base_mesh}\n"
+                f"MANIFEST REPO TYPES: {pack_type}\n"
+                f"FILE SIZE:           {size_val} MB\n"
+                f"REMOTE URL:          {url_val}\n"
+                f"THUMBNAIL URL:       {thumb_val}"
+                f"{extra_block}\n"
+                f"CACHE PATH:          {target_zip_file}"
             )
+
         else:
             metadata_text = (
                 f"== INDIVIDUAL ASSET LOGS ==\n"
