@@ -34,6 +34,7 @@ Bugs squished & quality of life enhancements:
 -  Parts of mesh not appearing due to limiter
 -  lag help and optimization
 -  Removed 3d view mode where not possible
+-  Added license information etc. to archive panel
    
 
 
