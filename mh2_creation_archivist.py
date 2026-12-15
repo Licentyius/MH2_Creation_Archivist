@@ -32,8 +32,8 @@ from mh2_studio_suite import MH2UnifiedStudioWidget
 from mh2_vault_downloader import _fetch_bytes
 from theme import MH2ThemeManager, ThemeSelectorBar
 from uv_preview_dialog import show_uv_preview
-from mh2_language import MH2LanguageManager, LanguageSelectorBar
 
+from mh2_language import MH2LanguageManager, LanguageSelectorBar
 
 class _StandaloneEnv:
     def __init__(self):
@@ -128,7 +128,12 @@ class MH2StandaloneWindow(_StandaloneMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("MakeHuman 2 — Standalone Asset Studio (Archive + Creator + 3D)")
-        self.resize(1120, 840)
+
+        from PySide6.QtGui import QGuiApplication
+
+        self.setMinimumSize(1024, 680)
+        self._restore_window_geometry()
+
         self.mh_glob = _StandaloneGlob(self)
 
         central = QWidget()
@@ -138,9 +143,10 @@ class MH2StandaloneWindow(_StandaloneMainWindow):
         layout.setSpacing(6)
 
         # Top Control & Official Links Bar
+        # Top Control & Official Links Bar (Row 1)
         top_bar = QHBoxLayout()
         title = QLabel("MakeHuman 2 Standalone Studio")
-        title.setStyleSheet("font-weight: bold; font-size: 14px;")
+        title.setStyleSheet("font-weight: bold; font-size: 11pt;")
         top_bar.addWidget(title)
 
         top_bar.addWidget(QLabel("  Target Mesh:"))
@@ -169,57 +175,61 @@ class MH2StandaloneWindow(_StandaloneMainWindow):
                 pass
         self.storage_combo.currentIndexChanged.connect(self._on_storage_mode_changed)
         top_bar.addWidget(self.storage_combo)
+        top_bar.addStretch()
+        layout.addLayout(top_bar)
 
+        # Row 2: Tools, Theme & Credits
+        top_bar2 = QHBoxLayout()
         btn_sync_thumbs = QPushButton("Sync Legacy Thumbnails")
         btn_sync_thumbs.setToolTip("Download and cache library_thumbs.zip from Makehuman-2/MH2_Legacy_Vault")
         btn_sync_thumbs.clicked.connect(self._sync_thumbnails)
-        top_bar.addWidget(btn_sync_thumbs)
+        top_bar2.addWidget(btn_sync_thumbs)
 
         btn_open_data = QPushButton("Open MH2 Data Folder")
         btn_open_data.clicked.connect(
             lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(self.mh_glob.env.path_userdata))
         )
-        top_bar.addWidget(btn_open_data)
+        top_bar2.addWidget(btn_open_data)
 
         self.chk_global_pbr = QCheckBox("Auto-PBR (.mhmat)")
         self.chk_global_pbr.setChecked(True)
         self.chk_global_pbr.setToolTip("Automatically convert .mhmat files to MakeHuman 2 PBR on download/unpack")
         self.chk_global_pbr.toggled.connect(lambda state: setattr(self.mh_glob.env, "auto_pbr", state))
-        top_bar.addWidget(self.chk_global_pbr)
+        top_bar2.addWidget(self.chk_global_pbr)
 
         btn_pbr_folder = QPushButton("Convert Folder to PBR...")
         btn_pbr_folder.setToolTip("Batch-convert all .mhmat files inside a chosen folder to PBR")
         btn_pbr_folder.clicked.connect(self._convert_folder_to_pbr)
-        top_bar.addWidget(btn_pbr_folder)
+        top_bar2.addWidget(btn_pbr_folder)
 
-        top_bar.addStretch()
+        top_bar2.addStretch()
 
         gh_org_home = "https://github.com/Makehuman-2"
         pt_main_page = "https://www.patreon.com/cw/Makehuman2"
 
         btn_gh = QPushButton("MakeHuman 2 Org")
         btn_gh.clicked.connect(lambda: open_external_link(gh_org_home))
-        top_bar.addWidget(btn_gh)
+        top_bar2.addWidget(btn_gh)
 
         btn_pt = QPushButton("MakeHuman 2 Patreon")
         btn_pt.clicked.connect(lambda: open_external_link(pt_main_page))
-        top_bar.addWidget(btn_pt)
+        top_bar2.addWidget(btn_pt)
 
-        layout.addLayout(top_bar)
+        layout.addLayout(top_bar2)
 
         # Unified Archive + Creator + 3D Multi-View Suite
         self.studio = MH2UnifiedStudioWidget(self, self.mh_glob, standalone=True)
         layout.addWidget(self.studio, 1)
 
-        # 1. Initialize Theme Manager (creates <data>/themes/theme.ini) & add top-bar picker
+        # 1. Initialize Theme Manager (creates <data>/themes/theme.ini) & add top-bar2 picker
         self.theme_mgr = MH2ThemeManager(self.mh_glob, self)
         self.theme_bar = ThemeSelectorBar(self.theme_mgr)
-        top_bar.addWidget(self.theme_bar)
+        top_bar2.addWidget(self.theme_bar)
         self.theme_mgr.apply()
 
         self.lang_mgr = MH2LanguageManager(self)
         self.lang_bar = LanguageSelectorBar(self.lang_mgr)
-        top_bar.addWidget(self.lang_bar)
+        top_bar2.addWidget(self.lang_bar)
         self.lang_mgr.apply()
 
         from PySide6.QtWidgets import QMenu
@@ -266,6 +276,53 @@ class MH2StandaloneWindow(_StandaloneMainWindow):
 
         btn_credits.setMenu(credits_menu)
         top_bar.addWidget(btn_credits)
+
+    def _restore_window_geometry(self):
+        import json
+        from PySide6.QtCore import QByteArray
+        from PySide6.QtGui import QGuiApplication
+
+        cfg_path = os.path.join(get_app_folder(), "mh2_studio_config.json")
+        if os.path.isfile(cfg_path):
+            try:
+                with open(cfg_path, "r", encoding="utf-8") as f:
+                    geom_b64 = json.load(f).get("window_geometry")
+                if geom_b64:
+                    raw = QByteArray.fromBase64(geom_b64.encode("ascii"))
+                    if self.restoreGeometry(raw):
+                        return
+            except Exception:
+                pass
+
+        # Fallback: dynamic DPI-aware default (1280x800 capped at 85% of screen)
+        screen = QGuiApplication.primaryScreen().availableGeometry()
+        target_w = min(1280, int(screen.width() * 0.85))
+        target_h = min(800, int(screen.height() * 0.85))
+        self.resize(target_w, target_h)
+        self.move(
+            screen.x() + (screen.width() - target_w) // 2,
+            screen.y() + (screen.height() - target_h) // 2,
+        )
+
+    def closeEvent(self, event):
+        import json
+        cfg_path = os.path.join(get_app_folder(), "mh2_studio_config.json")
+        cfg = {}
+        if os.path.isfile(cfg_path):
+            try:
+                with open(cfg_path, "r", encoding="utf-8") as f:
+                    cfg = json.load(f)
+            except Exception:
+                cfg = {}
+
+        cfg["window_geometry"] = bytes(self.saveGeometry().toBase64()).decode("ascii")
+        try:
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                json.dump(cfg, f, indent=4)
+        except Exception:
+            pass
+
+        super().closeEvent(event)
 
     def _show_credits_dialog(self):
         gh_base = "https://" + "github.com/Makehuman-2"
@@ -389,6 +446,8 @@ class MH2StandaloneWindow(_StandaloneMainWindow):
         self.theme_bar.combo.setCurrentText(self.theme_mgr.get_active_preset())
         self.theme_bar.combo.blockSignals(False)
         self.theme_mgr.apply()
+        
+        self.lang_mgr.apply()
 
     def _sync_thumbnails(self):
         render_dir = os.path.join(
@@ -414,8 +473,15 @@ class MH2StandaloneWindow(_StandaloneMainWindow):
 
 if __name__ == "__main__":
     import traceback
+    from PySide6.QtGui import QGuiApplication
+
+    QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
+        Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
+    )
+
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
+
     try:
         win = MH2StandaloneWindow()
         # 3. Apply Steel Theme onto QApplication right before showing window

@@ -502,7 +502,9 @@ class MH2MaterialMakerTab(QWidget):
         r_lay.addWidget(self.preview_3d, 1)
         splitter.addWidget(right)
 
-        splitter.setSizes([240, 460, 360])
+        splitter.setChildrenCollapsible(True)
+        splitter.setSizes([180, 320, 260])
+
         root.addWidget(splitter, 1)
 
     def sync_materials_from_disk(self):

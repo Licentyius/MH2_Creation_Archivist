@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
-    QTabWidget, QGroupBox, QMessageBox, QScrollArea
+    QTabWidget, QGroupBox, QMessageBox, QScrollArea, QSizePolicy
 )
 
 from mh2_3d_viewer import MH2Mesh3DInspector
@@ -41,8 +41,8 @@ class MH2UnifiedStudioWidget(QWidget):
         lbl.setStyleSheet("font-weight: bold; color: #CCCCCC;")
         link_bar.addWidget(lbl)
 
-        gh_org = "https://github.com/orgs/Makehuman-2/repositories"
-        pt_page = "https://www.patreon.com/Makehuman2/posts/legacy-community-176209129"
+        gh_org = "https://github.com"
+        pt_page = "https://patreon.com"
 
         btn_gh = QPushButton("GitHub Repositories")
         btn_gh.setStyleSheet("padding: 3px 8px;")
@@ -56,6 +56,9 @@ class MH2UnifiedStudioWidget(QWidget):
 
         link_bar.addStretch()
         root.addLayout(link_bar)
+
+        self.setMinimumSize(640, 480)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
         # Master 3-Tab Suite
         self.tabs = QTabWidget()
@@ -115,7 +118,6 @@ class MH2UnifiedStudioWidget(QWidget):
 
         self.tabs.addTab(self.archive_panel, "Community Archive")
 
-
         # ---------------------------------------------------------
         # TAB 2: Creator Portal Studio + Integrated 3D Preview
         # ---------------------------------------------------------
@@ -142,14 +144,13 @@ class MH2UnifiedStudioWidget(QWidget):
             except Exception:
                 pass
 
-        creator_container = QWidget()
-
         # TAB 2b: Legacy Vault Single-Asset & Batch Cart Downloader (downloads.py features)
         self.vault_downloader = MH2VaultDownloaderTab(self.mh_glob)
         self.tabs.addTab(self.vault_downloader, "Vault & Cart Downloader")
 
         self.material_maker = MH2MaterialMakerTab(self.mh_glob)
         self.tabs.addTab(self.material_maker, "Material Maker")
+
         # ---------------------------------------------------------
         # TAB 2c: Asset Inventory & Recycle Bin Purger
         # ---------------------------------------------------------
@@ -158,7 +159,6 @@ class MH2UnifiedStudioWidget(QWidget):
         self.purger_ctrl.panel = self.purger_panel
         self.purger_ctrl.sync_installed_to_cart()
         self.tabs.addTab(self.purger_panel, "Asset Purger")
-
 
         creator_container = QWidget()
         c_layout = QVBoxLayout(creator_container)

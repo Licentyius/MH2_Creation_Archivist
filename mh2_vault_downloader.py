@@ -408,7 +408,9 @@ class MH2VaultDownloaderTab(QWidget):
         c3_lay.addWidget(cart_grp, 1)
 
         splitter.addWidget(col3)
-        splitter.setSizes([310, 460, 310])
+        splitter.setChildrenCollapsible(True)
+        splitter.setSizes([220, 300, 220])
+
         root.addWidget(splitter, 1)
 
         pack_grp = QGroupBox("Asset Pack URL / Local ZIP Extractor")
@@ -434,6 +436,7 @@ class MH2VaultDownloaderTab(QWidget):
         self.prog_bar = QProgressBar()
         self.prog_bar.setVisible(False)
         root.addWidget(self.prog_bar)
+
     def _pick_data_folder(self):
         folder = QFileDialog.getExistingDirectory(
             self, "Select MakeHuman 2 Data Folder", self.mh_glob.env.path_userdata

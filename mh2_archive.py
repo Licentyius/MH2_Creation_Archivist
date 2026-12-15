@@ -415,7 +415,7 @@ class MH2AssetBrowserPanel(QWidget):
 
         self.grid_scroll = QScrollArea()
         self.grid_scroll.setWidgetResizable(True)
-        self.grid_scroll.setMinimumWidth(320)
+        self.grid_scroll.setMinimumWidth(165)
         self.grid_container = QWidget()
         self.grid_layout = QGridLayout(self.grid_container)
         self.grid_layout.setSpacing(6)
@@ -508,7 +508,9 @@ class MH2AssetBrowserPanel(QWidget):
 
         # Reflow card columns dynamically when user drags the splitter handle
         main_splitter.splitterMoved.connect(lambda _pos, _idx: self.relayout_browser_grid())
-        main_splitter.setSizes([500, 580])
+        main_splitter.setChildrenCollapsible(True)
+        main_splitter.setSizes([340, 380])
+
         layout.addWidget(main_splitter, 1)
 
         self.fetch_remote_manifest()

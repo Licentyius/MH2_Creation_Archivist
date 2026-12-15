@@ -163,7 +163,9 @@ class MH2AssetPurgerPanel():
             right_lay.addWidget(self.btn_purge)
 
             splitter.addWidget(right_pane)
-            splitter.setSizes([340, 360])
+            splitter.setChildrenCollapsible(True)
+            splitter.setSizes([260, 280])
+
             main_layout.addWidget(splitter, 1)
 
     def _find_thumbnail_for_asset(self, asset_data):

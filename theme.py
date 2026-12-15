@@ -26,8 +26,7 @@ PRESETS = {
         "text_color": "#FFFFFF",
         "btn_text": "#000000",
         "font_size": "14",
-        "font_family": "Helvetica, Arial, sans-serif",
-        "font_size": "14",
+        "font_family": "'Microsoft YaHei', 'SimHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif",
         "border_width": "3",
         "border_radius": "8",
     },
@@ -46,8 +45,7 @@ PRESETS = {
         "text_color": "#FFFFFF",
         "btn_text": "#000000",
         "font_size": "14",
-        "font_family": "Helvetica, Arial, sans-serif",
-        "font_size": "14",
+        "font_family": "'Microsoft YaHei', 'SimHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif",
         "border_width": "3",
         "border_radius": "8",
     },
@@ -66,8 +64,7 @@ PRESETS = {
         "text_color": "#FFFFFF",
         "btn_text": "#000000",
         "font_size": "14",
-        "font_family": "Helvetica, Arial, sans-serif",
-        "font_size": "14",
+        "font_family": "'Microsoft YaHei', 'SimHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif",
         "border_width": "3",
         "border_radius": "8",
     },
@@ -86,8 +83,7 @@ PRESETS = {
         "text_color": "#E0E0E0",
         "btn_text": "#000000",
         "font_size": "14",
-        "font_family": "Helvetica, Arial, sans-serif",
-        "font_size": "14",
+        "font_family": "'Microsoft YaHei', 'SimHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif",
         "border_width": "1",
         "border_radius": "4",
     },
@@ -421,7 +417,17 @@ class MH2ThemeManager:
         merged = dict(PRESETS["mh2_steel_orange"])
         if preset in self.cfg:
             merged.update(dict(self.cfg[preset]))
+
+        # Auto-convert legacy px values (e.g. "14") to equivalent pt ("10.5")
+        try:
+            fs = float(merged.get("font_size", 10))
+            if fs >= 13:
+                merged["font_size"] = str(round(fs * 0.75, 1))
+        except ValueError:
+            merged["font_size"] = "10"
+
         return QSS_TEMPLATE.format(**merged)
+
 
     def apply(self, app=None):
         qss = self.build_qss()
