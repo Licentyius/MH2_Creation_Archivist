@@ -1,7 +1,7 @@
 # MH2_Creation_Archivist
 A stand alone version of the Creator plus Archivist and much mor. There is a simple exe version available in the releases, no install needed just put on desktop in a folder and give it a go!  
 
-# [Current Version MH2 Creator Archivist](https://github.com/Licentyius/MH2_Creation_Archivist/releases/download/exe/MH2_Creation_Archivist_V8.exe)
+# [Current Version MH2 Creator Archivist](https://github.com/Licentyius/MH2_Creation_Archivist/releases/download/beta/MH2_Creation_Archivist_V2.1.exe)
 
 # Feature List
 -  Legacy and current archive browsing of Makehuman family software assets.
