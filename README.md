@@ -3,6 +3,9 @@ A stand alone version of the Creator plus Archivist and much mor. There is a sim
 
 # [Current Version MH2 Creator Archivist](https://github.com/Licentyius/MH2_Creation_Archivist/releases/download/beta/MH2_Creation_Archivist_V2.1.exe)
 
+
+# Please note another version can be found here its a WIP very early stages but need feedback [Testing Branch](https://github.com/Licentyius/MH2_Creation_Archivist/tree/achivist-studio-suite-2.0)
+
 # Feature List
 -  Legacy and current archive browsing of Makehuman family software assets.
 -  Thumbnail view plus 3d Model viewer where objects are available to preview.
