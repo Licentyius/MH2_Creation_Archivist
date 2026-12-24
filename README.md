@@ -1,7 +1,8 @@
 # MH2_Creation_Archivist
-A stand alone version of the Creator plus Archivist and much mor. There is a simple exe version available in the releases, no install needed just put on desktop in a folder and give it a go!  
+A stand alone version of the Creator plus Archivist and much more. There is a simple exe version available in the releases, no install needed just put on desktop in a folder and give it a go!  
 
-# [Current Version MH2 Creator Archivist](https://github.com/Licentyius/MH2_Creation_Archivist/releases/download/beta/MH2_Creation_Archivist_V2.1.exe)
+Note this version unlike the other has many new features that in an unfinished state with more to come, using this version means you accept a very unstable build.
+# [Current New Branch Version of the MH2 Creator Archivist](https://github.com/Licentyius/MH2_Creation_Archivist/releases/download/beta2/MH2_Creation_Archivist_V2.6.exe)
 
 # Feature List
 -  Legacy and current archive browsing of Makehuman family software assets.
@@ -18,9 +19,17 @@ A stand alone version of the Creator plus Archivist and much mor. There is a sim
 -  Display alone or on crude mannequin.
 -  Language support for UI in several languages.
 -  Lighting adjustment.
+-  Fledgling hair studio
+-  First version of sewing table/clothing studio
+-  A minor version of prop panel for testing
+-  File structure added for cleanliness and user data separation plus data folder to draw assets from.
+-  Window size slider adjustment of studio and within
+-  UI Language support
+-  Material generation of maps
+-  Fledgling animation panel is added.
 -  And more...
   
-# Demo  
+# Demo  (more to come soon*ish)
   
 <img src="reference/new_demo2.png" alt="Demo Image" width="500"> 
 <img src="reference/new_demo1.png" alt="Demo Image" width="500">
@@ -35,6 +44,8 @@ Bugs squished & quality of life enhancements:
 -  lag help and optimization
 -  Removed 3d view mode where not possible
 -  Added license information etc. to archive panel
+-  changes to make language more fluid
+-  Remember last window size used etc.
    
 
 
