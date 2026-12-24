@@ -1,5 +1,5 @@
 """
-MakeHuman 2 Standalone Core Engine v1.2 (Does the same as downloads.py & core.importfiles)
+MakeHuman 2 Standalone Core Engine v1.3 (Does the same as downloads.py & core.importfiles)
 Contributed to the MH2 Community by Elvaerwyn_MH2 2026 
 """
 import os
@@ -76,13 +76,32 @@ def inject_standalone_mh2_shims():
         sys.modules["opengl.texture"] = tex_mod
         sys.modules["opengl"].texture = tex_mod
 
+def find_bundled_assets(sub_folder="", extensions=None):
+    """Recursively scans data/<sub_folder> (and any nested subfolders) for matching files."""
+    base_data = os.path.join(get_app_folder(), "data")
+    search_root = os.path.join(base_data, sub_folder) if sub_folder else base_data
+    if not os.path.isdir(search_root):
+        return []
+
+    exts = tuple(e.lower() for e in extensions) if extensions else None
+    found = []
+    for dirpath, _, filenames in os.walk(search_root):
+        for fn in sorted(filenames):
+            if exts is None or fn.lower().endswith(exts):
+                found.append(os.path.join(dirpath, fn))
+    return found
 
 def get_app_folder():
-    """Returns the folder where the standalone script or compiled .exe lives."""
+    """Returns the root folder where the standalone suite or compiled .exe lives."""
     if getattr(sys, "frozen", False):
         return os.path.dirname(os.path.abspath(sys.argv[0]))
-    return os.path.dirname(os.path.abspath(__file__))
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+def get_config_path():
+    """Stores mh2_studio_config.json inside <app_folder>/mh2_studio_data/."""
+    portable_dir = os.path.join(get_app_folder(), "mh2_studio_data")
+    os.makedirs(portable_dir, exist_ok=True)
+    return os.path.join(portable_dir, "mh2_studio_config.json")
 
 def get_windows_mh2_userdata(mode=None, custom_path=None):
     """
@@ -92,7 +111,8 @@ def get_windows_mh2_userdata(mode=None, custom_path=None):
       - mode == 'custom':   user-selected folder
     """
     app_dir = get_app_folder()
-    cfg_file = os.path.join(app_dir, "mh2_studio_config.json")
+    cfg_file = get_config_path()
+
     portable_dir = os.path.join(app_dir, "mh2_studio_data")
 
     cfg = {}

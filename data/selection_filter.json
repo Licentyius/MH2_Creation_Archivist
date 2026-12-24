@@ -1,0 +1,123 @@
+{
+	"Gender-Age": [
+		"Male",
+		"Female",
+		"Unisex",
+		"Child",
+		"Baby"
+	],
+	"Era": [
+		"Contemporary",
+		"Future",
+		"Past",
+		"Medieval",
+		"Victorian",
+		"Ancient"
+	],
+	"Genre": [
+		"Realistic",
+		"Comic",
+		"Fantasy",
+		"Sci-Fi",
+		"Historical",
+		"Horror",
+		"Steampunk",
+		"Cyberpunk"
+	],
+	"Garment-Type": [
+		"Shirt",
+		"T-Shirt",
+		"Top",
+		"Sweater",
+		"Hoodie",
+		"Jacket",
+		"Coat",
+		"Vest",
+		"Dress",
+		"Skirt",
+		"Pants",
+		"Jeans",
+		"Shorts",
+		"Underwear",
+		"Swimwear",
+		"Socks",
+		"Shoes",
+		"Boots",
+		"Gloves",
+		"Hat",
+		"Helmet",
+		"Armor",
+		"Robe",
+		"Cape",
+		"Belt",
+		"Jewelry",
+		"Eyewear",
+		"Mask",
+		"Bag"
+	],
+	"Body-Zone": [
+		"Torso",
+		"Head",
+		"Arm",
+		"Hand",
+		"Leg",
+		"Foot",
+		"Full-Body"
+	],
+	"Hair-Style": [
+		"Short",
+		"Medium",
+		"Long",
+		"Ponytail",
+		"Braids",
+		"Bun",
+		"Curly",
+		"Wavy",
+		"Straight",
+		"Updo",
+		"Facial-Hair",
+		"Beard",
+		"Mustache"
+	],
+	"Face-Features": [
+		"Eyes",
+		"Eyebrows",
+		"Eyelashes",
+		"Teeth",
+		"Tongue",
+		"Fangs",
+		"Tusks"
+	],
+	"Fantasy-Parts": [
+		"Wings",
+		"Feathered-Wings",
+		"Bat-Wings",
+		"Fairy-Wings",
+		"Tail",
+		"Fishtail",
+		"Mermaid",
+		"Horns",
+		"Antlers",
+		"Elf-Ears",
+		"Animal-Ears",
+		"Claws"
+	],
+	"Fit-Style": [
+		"Casual",
+		"Formal",
+		"Sportswear",
+		"Workwear",
+		"Uniform",
+		"Tight",
+		"Loose",
+		"Sleeveless",
+		"Long-Sleeve"
+	],
+	"Shortcut": [
+		["c:female.png", "gender-age:female", "Female characters"],
+		["c:male.png", "gender-age:male", "Male characters"],
+		["c:unisex.png", "gender-age:unisex", "Unisex assets"],
+		["c:fantasy.png", "genre:fantasy", "Fantasy assets"],
+		["c:scifi.png", "genre:sci-fi", "Sci-Fi assets"]
+	]
+}

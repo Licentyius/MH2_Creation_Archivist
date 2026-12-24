@@ -1,0 +1,29 @@
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers=(2, 4, 0, 0),
+    prodvers=(2, 4, 0, 0),
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0)
+  ),
+  kids=[
+    StringFileInfo(
+      [
+      StringTable(
+        '040904B0',
+        [StringStruct('CompanyName', 'MakeHuman 2 Community (Elvaerwyn_MH2)'),
+        StringStruct('FileDescription', 'MakeHuman 2 Creation Archivist & Standalone Asset Studio'),
+        StringStruct('FileVersion', '2.6.0.0'),
+        StringStruct('InternalName', 'MH2_Creation_Archivist'),
+        StringStruct('LegalCopyright', 'GNU AGPL-3.0 - Elvaerwyn_MH2'),
+        StringStruct('OriginalFilename', 'MH2_Creation_Archivist.exe'),
+        StringStruct('ProductName', 'MakeHuman 2 Creation Archivist'),
+        StringStruct('ProductVersion', '2.1.0.0')])
+      ]), 
+    VarFileInfo([VarStruct('Translation', [1033, 1200])])
+  ]
+)
+

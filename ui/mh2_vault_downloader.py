@@ -1,5 +1,5 @@
 """
-MakeHuman 2 Vault Downloader V1.3
+MakeHuman 2 Vault Downloader V1.4
 Contributed to the MH2 Community by Elvaerwyn_MH2 2026
 """
 
@@ -9,6 +9,8 @@ import shutil
 import zipfile
 import tempfile
 import subprocess
+import struct
+import zlib
 from PySide6.QtCore import Qt, QThread, Signal, QSize
 from PySide6.QtGui import QPixmap, QIcon
 
@@ -38,6 +40,71 @@ def _fetch_bytes(url, timeout=25):
         return proc.stdout
     err = proc.stderr.decode("utf-8", errors="ignore").strip()
     raise RuntimeError(f"Fetch failed: {err or clean_url}")
+
+def _fetch_byte_range(url, start, end, timeout=25):
+    clean_url = str(url).strip()
+    cmd = [
+        "curl", "-sSL", "--fail",
+        "--connect-timeout", "6",
+        "--max-time", str(timeout),
+        "-r", f"{start}-{end}",
+        "-H", "User-Agent: Mozilla/5.0 MH2_Studio/1.0",
+        clean_url
+    ]
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    proc = subprocess.run(cmd, capture_output=True, creationflags=flags)
+    if proc.returncode == 0 and proc.stdout:
+        return proc.stdout
+    err = proc.stderr.decode("utf-8", errors="ignore").strip()
+    raise RuntimeError(f"Range fetch failed: {err or clean_url}")
+
+
+def _extract_from_vault_index(vault_data, folder_name, filename, dest_path, bucket="legacy"):
+    """Streams a single file out of a remote GitHub release .zip using vault_index.json offsets."""
+    if not isinstance(vault_data, dict):
+        return False
+
+    archives = vault_data.get("archives", [])
+    primary_map = vault_data.get(bucket, {})
+    common_map = vault_data.get("common", {})
+
+    key_with_folder = f"{folder_name.lower()}/{filename.lower()}"
+    entry = (
+        primary_map.get(key_with_folder)
+        or primary_map.get(filename.lower())
+        or common_map.get(key_with_folder)
+        or common_map.get(filename.lower())
+    )
+    if not entry or len(entry) < 4:
+        return False
+
+    archive_idx, header_offset, compress_size, compress_type = entry
+    if archive_idx >= len(archives):
+        return False
+
+    zip_url = archives[archive_idx]
+
+    # 1. Read 30-byte Local File Header to locate exact start of compressed stream
+    lfh = _fetch_byte_range(zip_url, header_offset, header_offset + 29, timeout=20)
+    if len(lfh) < 30:
+        return False
+    fname_len, extra_len = struct.unpack("<HH", lfh[26:30])
+    data_start = header_offset + 30 + fname_len + extra_len
+    data_end = data_start + compress_size - 1
+
+    # 2. Fetch and decompress ONLY this single asset file's byte range
+    compressed_data = _fetch_byte_range(zip_url, data_start, data_end, timeout=30)
+    if compress_type == zipfile.ZIP_STORED:
+        raw_data = compressed_data
+    elif compress_type == zipfile.ZIP_DEFLATED:
+        raw_data = zlib.decompress(compressed_data, -15)
+    else:
+        return False
+
+    os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+    with open(dest_path, "wb") as out_f:
+        out_f.write(raw_data)
+    return True
 
 class VaultListSyncWorker(QThread):
     progress = Signal(int, str)
@@ -84,11 +151,18 @@ class VaultListSyncWorker(QThread):
                     f.write(_fetch_bytes(raw_base + pack_file, timeout=25))
                 downloaded.append(pack_file)
 
+            vault_file = next((f for f in json_files if "vault_index" in f.lower()), None)
+            if vault_file:
+                self.progress.emit(90, f"Downloading {vault_file}...")
+                vault_dest = os.path.join(os.path.dirname(self.asset_dest), "vault_index.json")
+                with open(vault_dest, "wb") as f:
+                    f.write(_fetch_bytes(raw_base + vault_file, timeout=30))
+                downloaded.append(vault_file)
+
             self.progress.emit(100, "Done!")
             self.done.emit(True, f"Synced: {', '.join(downloaded)}")
         except Exception as e:
             self.done.emit(False, f"Manifest sync error: {e}")
-
 
 class VaultBatchCartWorker(QThread):
     progress = Signal(int, str)
@@ -116,6 +190,16 @@ class VaultBatchCartWorker(QThread):
             "model": "models", "models": "models",
         }
         installed = 0
+
+        vault_index_path = os.path.join(self.user_data_dir, "downloads", self.mesh_base, "vault_index.json")
+        vault_data = None
+        if os.path.isfile(vault_index_path):
+            try:
+                with open(vault_index_path, "r", encoding="utf-8") as vf:
+                    vault_data = json.load(vf)
+            except Exception:
+                vault_data = None
+
         for idx, item in enumerate(self.cart_items):
             title = item.get("title", "asset")
             mtype = str(item.get("type", "clothes")).lower()
@@ -142,15 +226,25 @@ class VaultBatchCartWorker(QThread):
 
                 out_path = os.path.join(dest_dir, fname)
                 try:
-                    raw = _fetch_bytes(full_url, timeout=25)
-                    with open(out_path, "wb") as f:
-                        f.write(raw)
-                    if out_path.lower().endswith(".thumb"):
-                        scaler.rescale(out_path)
-                    elif out_path.lower().endswith(".mhmat"):
-                        convert_mhmat_to_pbr(out_path)
+                    fetched = False
+                    try:
+                        raw = _fetch_bytes(full_url, timeout=15)
+                        with open(out_path, "wb") as f:
+                            f.write(raw)
+                        fetched = True
+                    except Exception:
+                        if vault_data:
+                            bucket = "hm08" if self.mesh_base in ("hm08", "fantasy", "mh2bot") else "legacy"
+                            fetched = _extract_from_vault_index(vault_data, safe_name, fname, out_path, bucket=bucket)
+
+                    if fetched and os.path.isfile(out_path):
+                        if out_path.lower().endswith(".thumb"):
+                            scaler.rescale(out_path)
+                        elif out_path.lower().endswith(".mhmat"):
+                            convert_mhmat_to_pbr(out_path)
                 except Exception:
                     pass
+
             installed += 1
 
         self.progress.emit(100, "Cart complete!")

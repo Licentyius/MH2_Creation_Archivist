@@ -1,5 +1,5 @@
 """
-MakeHuman 2 Studio_Suite.py (logic routing)
+MakeHuman 2 Studio_Suite.py (logic routing) V1.2
 Contributed to the MH2 Community by Elvaerwyn_MH2 2026
 """
 
@@ -12,14 +12,17 @@ from PySide6.QtWidgets import (
     QTabWidget, QGroupBox, QMessageBox, QScrollArea, QSizePolicy
 )
 
-from mh2_3d_viewer import MH2Mesh3DInspector
-from mh2_archive import MH2AssetBrowserPanel, MH2AssetCard
-from mh2_creator import MH2CreatorPortalPanel
-from mh2_vault_downloader import MH2VaultDownloaderTab
-from mh2_material_maker import MH2MaterialMakerTab
-from mh2_asset_purge import MH2AssetPurgerPanel
-from mh2_standalone_core import open_external_link
-
+from ui.mh2_3d_viewer import MH2Mesh3DInspector
+from ui.mh2_archive import MH2AssetBrowserPanel, MH2AssetCard
+from ui.mh2_creator import MH2CreatorPortalPanel
+from ui.mh2_vault_downloader import MH2VaultDownloaderTab
+from ui.mh2_material_maker import MH2MaterialMakerTab
+from ui.mh2_asset_purge import MH2AssetPurgerPanel
+from core.mh2_standalone_core import open_external_link, get_app_folder
+from apparel.mh2_make_apparel_tab import MH2MakeApparelTab
+from animation.mh2_animation_studio_tab import MH2AnimationStudioTab
+from props.mh2_prop_room_tab import MH2PropRoomTab
+from make_style.mh2_make_style_tab import MH2MakeStyleTab
 
 class MH2UnifiedStudioWidget(QWidget):
     """
@@ -60,7 +63,7 @@ class MH2UnifiedStudioWidget(QWidget):
         self.setMinimumSize(640, 480)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
-        # Master 3-Tab Suite
+        # Master Tab Suite
         self.tabs = QTabWidget()
         root.addWidget(self.tabs, 1)
 
@@ -71,7 +74,6 @@ class MH2UnifiedStudioWidget(QWidget):
         self.archive_3d = MH2Mesh3DInspector()
         self.archive_panel.inspect_tabs.insertTab(1, self.archive_3d, "3D & Multi-View")
 
-        # Hook card inspection to also feed the 3D Multi-View Inspector
         orig_highlight = self.archive_panel.highlight_asset
 
         def _highlight_with_3d(card):
@@ -108,7 +110,6 @@ class MH2UnifiedStudioWidget(QWidget):
                 self.archive_3d.load_from_zip(zpath)
                 return
 
-            # Stream the remote GitHub .zip directly into memory for instant 3D preview
             repo_path = self.archive_panel.get_current_repo_path()
             raw_host = ".".join(["raw", "githubusercontent", "com"])
             zip_url = card.data.get("url") or f"https://{raw_host}/{repo_path}/main/{zname}"
@@ -125,9 +126,8 @@ class MH2UnifiedStudioWidget(QWidget):
         self.creator_panel = self.creator_ctrl.Panel(self.creator_ctrl)
         self.creator_ctrl.panel = self.creator_panel
 
-        # Save and auto-load Creator identity inside the standalone program's own folder
         app_folder = os.path.dirname(os.path.abspath(sys.argv[0] if getattr(sys, "frozen", False) else __file__))
-        self.creator_ctrl.credentials_path = os.path.join(app_folder, "vault_pref.json").replace("\\", "/")
+        self.creator_ctrl.credentials_path = os.path.join(get_app_folder(), "vault_pref.json").replace("\\", "/")
 
         if os.path.exists(self.creator_ctrl.credentials_path):
             try:
@@ -144,15 +144,29 @@ class MH2UnifiedStudioWidget(QWidget):
             except Exception:
                 pass
 
-        # TAB 2b: Legacy Vault Single-Asset & Batch Cart Downloader (downloads.py features)
+        # TAB 2b: Legacy Vault Single-Asset & Batch Cart Downloader
         self.vault_downloader = MH2VaultDownloaderTab(self.mh_glob)
         self.tabs.addTab(self.vault_downloader, "Vault & Cart Downloader")
 
         self.material_maker = MH2MaterialMakerTab(self.mh_glob)
         self.tabs.addTab(self.material_maker, "Material Maker")
 
+        # TAB 2c: Standalone Make Apparel & Sewing Table
+        self.make_apparel_tab = MH2MakeApparelTab(self.mh_glob, app_dir=get_app_folder())
+        self.tabs.addTab(self.make_apparel_tab, "Make Apparel & Sewing Table")
+
+        self.make_style_tab = MH2MakeStyleTab(self.mh_glob)
+        self.tabs.addTab(self.make_style_tab, "MakeStyle Studio")
+
+        # TAB 2d: Animation Studio
+        self.anim_studio_tab = MH2AnimationStudioTab(self.mh_glob)
+        self.tabs.addTab(self.anim_studio_tab, "Animation Studio")
+
+        # TAB 2e: Prop Room
+        self.prop_room_tab = MH2PropRoomTab(self.mh_glob, anim_tab_ref=self.anim_studio_tab)
+        self.tabs.addTab(self.prop_room_tab, "Prop & Room Studio")
         # ---------------------------------------------------------
-        # TAB 2c: Asset Inventory & Recycle Bin Purger
+        # TAB 2f: Asset Inventory & Recycle Bin Purger
         # ---------------------------------------------------------
         self.purger_ctrl = MH2AssetPurgerPanel(None, self.mh_glob, "mh2_asset_purger_embedded")
         self.purger_panel = self.purger_ctrl.Panel(self.purger_ctrl)
@@ -171,7 +185,6 @@ class MH2UnifiedStudioWidget(QWidget):
         cb_layout.addWidget(self.creator_3d)
         c_layout.addWidget(c_box, 1)
 
-        # Hook Creator folder sync to automatically load .obj into 3D Multi-View
         orig_refresh = self.creator_ctrl.refresh_local_file_index
 
         def _refresh_with_3d(path, manual_refresh=True, auto_detect=False):

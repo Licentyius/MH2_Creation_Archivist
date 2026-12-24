@@ -3,6 +3,28 @@ MakeHuman 2 Standalone Community Studio Suite V1.3 (Archive + Creator + 3D Multi
 Hybrid of all of Elvs Creations built into one Suite. 
 Contributed by Elvaerwyn_MH2 2026
 """
+import os
+import sys
+import traceback
+
+_ROOT = os.path.dirname(os.path.abspath(sys.argv[0] if getattr(sys, "frozen", False) else __file__))
+for _sub in ("", "core", "ui", "apparel", "animation", "props"):
+    _p = os.path.join(_ROOT, _sub)
+    if os.path.isdir(_p) and _p not in sys.path:
+        sys.path.insert(0, _p)
+
+def _early_excepthook(exc_type, exc_value, exc_tb):
+    err = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+    with open(os.path.join(_ROOT, "crash_log.txt"), "w", encoding="utf-8") as f:
+        f.write(err)
+    try:
+        from PySide6.QtWidgets import QApplication, QMessageBox
+        _app = QApplication.instance() or QApplication(sys.argv)
+        QMessageBox.critical(None, "MH2 Studio Import / Startup Error", err)
+    except Exception:
+        print(err, file=sys.stderr)
+
+sys.excepthook = _early_excepthook
 
 import os
 import sys
@@ -16,7 +38,7 @@ from PySide6.QtWidgets import (
 )
 
 
-from mh2_standalone_core import (
+from core.mh2_standalone_core import (
     inject_standalone_mh2_shims,
     get_windows_mh2_userdata,
     get_app_folder,
@@ -24,16 +46,13 @@ from mh2_standalone_core import (
     open_external_link
 )
 
-
-# Inject standalone shims BEFORE importing mh2_archive / mh2_creator
 inject_standalone_mh2_shims()
 
 from mh2_studio_suite import MH2UnifiedStudioWidget
-from mh2_vault_downloader import _fetch_bytes
-from theme import MH2ThemeManager, ThemeSelectorBar
-from uv_preview_dialog import show_uv_preview
-
-from mh2_language import MH2LanguageManager, LanguageSelectorBar
+from ui.mh2_vault_downloader import _fetch_bytes
+from core.theme import MH2ThemeManager, ThemeSelectorBar
+from ui.uv_preview_dialog import show_uv_preview
+from core.mh2_language import MH2LanguageManager, LanguageSelectorBar
 
 class _StandaloneEnv:
     def __init__(self):
@@ -383,7 +402,8 @@ class MH2StandaloneWindow(_StandaloneMainWindow):
             self.studio.material_maker.sync_materials_from_disk()
 
     def _convert_folder_to_pbr(self):
-        from auto_mhmat_fixer2 import convert_folder_mhmats_to_pbr
+        from core.auto_mhmat_fixer2 import convert_folder_mhmats_to_pbr
+
         folder = QFileDialog.getExistingDirectory(
             self, "Select Folder to Convert .mhmat Files to PBR", self.mh_glob.env.path_userdata
         )
